@@ -31,6 +31,7 @@ type Engine struct {
 	PortMap   map[int]int    // lab only: 443 -> 18443
 	UserAgent string
 	Timeout   time.Duration
+	Ledger    *Ledger
 }
 
 // Receipt records one network operation. Receipts are the product's answer to
@@ -70,6 +71,9 @@ func (s *Session) record(r Receipt, start time.Time) {
 	s.mu.Lock()
 	s.receipts = append(s.receipts, r)
 	s.mu.Unlock()
+	if s.e.Ledger != nil {
+		s.e.Ledger.add(s.g.ID, r)
+	}
 }
 
 // acquire is the only way to reach the network, and it re-checks scope each time.
@@ -91,16 +95,16 @@ func (s *Session) query(ctx context.Context, host string, t dnsx.Type) (*dnsx.Re
 	if err := s.acquire(ctx, host, true); err != nil {
 		return nil, err
 	}
-	start := time.Now()
-	r, err := s.e.DNS.Query(ctx, host, t)
-	out := ""
-	if err != nil {
-		out = classify(err)
-	} else {
-		out = r.Status()
-	}
-	s.record(Receipt{Proto: "dns", Host: host, Detail: t.String(), Outcome: out}, start)
-	return r, err
+	return s.e.DNS.Query(ctx, host, t, func(x dnsx.Exchange) {
+		r := Receipt{Proto: "dns", Host: host, Detail: t.String(), Outcome: x.Status}
+		if x.Network == "tcp" {
+			r.Detail += " over TCP"
+		}
+		if x.Err != nil {
+			r.Outcome = classify(x.Err)
+		}
+		s.record(r, x.Start)
+	})
 }
 
 // dial connects to an address that has already been resolved and approved.
@@ -166,20 +170,29 @@ func (s *Session) Resolve(ctx context.Context, host string, full bool) DNSResult
 	if full {
 		types = append(types, dnsx.NS, dnsx.MX, dnsx.TXT, dnsx.CAA)
 	}
-	nx := false
+	// Only the address lookups say whether the name exists: broken servers answer
+	// NXDOMAIN for types they do not know.
+	answered, nx := 0, 0
 	for _, t := range types {
 		r, err := s.query(ctx, host, t)
 		if err != nil || (r.RCode != 0 && r.RCode != 3) {
 			res.Failed = append(res.Failed, t.String())
 			continue
 		}
-		nx = nx || r.RCode == 3
+		address := t == dnsx.A || t == dnsx.AAAA
+		if address {
+			answered++
+			if r.RCode == 3 {
+				nx++
+			}
+		}
+		chain := address && len(res.Chain) == 0 // A and AAAA repeat the same one
 		for _, rr := range r.Answers {
 			switch {
-			case rr.Type == dnsx.CNAME && t == dnsx.A:
+			case rr.Type == dnsx.CNAME && chain:
 				res.Chain = append(res.Chain, rr.Data)
 			case rr.Type != t:
-			case t == dnsx.A || t == dnsx.AAAA:
+			case address:
 				a, err := netip.ParseAddr(rr.Data)
 				if err != nil {
 					continue
@@ -199,12 +212,25 @@ func (s *Session) Resolve(ctx context.Context, host string, full bool) DNSResult
 	for _, v := range res.Records {
 		slices.Sort(v)
 	}
-	if nx {
-		res.Status = "nxdomain"
-	} else if slices.Contains(res.Failed, "A") && slices.Contains(res.Failed, "AAAA") {
-		res.Status = "error"
+	if len(res.Addresses)+len(res.Blocked) == 0 {
+		switch {
+		case nx == 2:
+			res.Status = "nxdomain"
+		case nx == answered: // at least one lookup failed and none found the name
+			res.Status = "error"
+		}
 	}
 	return res
+}
+
+// preferred picks IPv4 when there is a choice, because every deployment can reach it.
+func preferred(addresses []string) netip.Addr {
+	for _, a := range addresses {
+		if p := netip.MustParseAddr(a); p.Is4() {
+			return p
+		}
+	}
+	return netip.MustParseAddr(addresses[0])
 }
 
 // Probe observes one host.
@@ -237,13 +263,7 @@ func (s *Session) Probe(ctx context.Context, host string) (*Result, error) {
 		out.HTTP = HTTPResult{Status: "skipped", Reason: why, Scheme: "http"}
 		out.HTTPS = HTTPResult{Status: "skipped", Reason: why, Scheme: "https"}
 	} else {
-		addr := netip.MustParseAddr(out.DNS.Addresses[0])
-		for _, a := range out.DNS.Addresses { // prefer IPv4, which every deployment can reach
-			if p := netip.MustParseAddr(a); p.Is4() {
-				addr = p
-				break
-			}
-		}
+		addr := preferred(out.DNS.Addresses)
 		out.HTTP = s.http(ctx, host, addr, "http", "/")
 		out.TLS = s.tls(ctx, host, addr)
 		if out.TLS.Status == "ok" {
@@ -312,8 +332,7 @@ func (s *Session) verify(ctx context.Context, method, want string) VerifyResult 
 	if len(d.Addresses) == 0 {
 		return VerifyResult{Outcome: "missing", Detail: root + " has no publicly routable address."}
 	}
-	addr := netip.MustParseAddr(d.Addresses[0])
-	body, status, err := s.get(ctx, root, addr, "https", ChallengePath, 1024, true)
+	body, status, err := s.get(ctx, root, preferred(d.Addresses), "https", ChallengePath, 1024, true)
 	if err != nil {
 		return VerifyResult{Outcome: "error", Detail: "Could not fetch https://" + root + ChallengePath + " over a valid TLS connection (" + classify(err) + ")."}
 	}
@@ -321,7 +340,7 @@ func (s *Session) verify(ctx context.Context, method, want string) VerifyResult 
 		return VerifyResult{Outcome: "found", Detail: "Verification file matched."}
 	}
 	if status.StatusCode >= 500 {
-		return VerifyResult{Outcome: "error", Detail: "The server answered " + status.Status + "."}
+		return VerifyResult{Outcome: "error", Detail: "The server answered " + strconv.Itoa(status.StatusCode) + "."}
 	}
 	return VerifyResult{Outcome: "missing", Detail: "The file was not found or its content does not match (HTTP " + strconv.Itoa(status.StatusCode) + "; redirects are not followed)."}
 }

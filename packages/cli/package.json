@@ -1,0 +1,21 @@
+{
+  "name": "@aegis/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "aegis": "./dist/aegis.cjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=cjs --target=node22 --outfile=dist/aegis.cjs --banner:js=\"#!/usr/bin/env node\" && node -e \"fs.chmodSync('dist/aegis.cjs', 0o755)\""
+  },
+  "devDependencies": {
+    "commander": "^14.0.0",
+    "esbuild": "*"
+  }
+}

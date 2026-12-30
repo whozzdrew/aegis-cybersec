@@ -1,14 +1,6 @@
 /** Shapes returned by the prober. Keep in step with prober/internal/probe. */
 
-export type ConnStatus =
-  | "ok"
-  | "refused"
-  | "timeout"
-  | "unreachable"
-  | "error"
-  | "skipped"
-  | "budget"
-  | "out_of_scope";
+export type ConnStatus = "ok" | "refused" | "timeout" | "unreachable" | "error" | "skipped" | "budget" | "out_of_scope";
 
 export interface Receipt {
   at: string;

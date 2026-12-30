@@ -8,6 +8,7 @@ export interface ReportContent {
   posture: number | null;
   postureBefore: number | null;
   assets: number;
+  unassessed: number;
   domains: { root: string; status: string }[];
   severity: Record<string, number>;
   opened: number;
@@ -19,28 +20,69 @@ export interface ReportContent {
   scans: { completed: number; failed: number; requests: number };
 }
 
-export async function generateReport(sql: Sql, orgId: string, start: Date, end: Date, by: string, scheduleId: string | null = null) {
+export async function generateReport(
+  sql: Sql,
+  orgId: string,
+  start: Date,
+  end: Date,
+  by: string,
+  scheduleId: string | null = null,
+) {
   const p = [orgId, start, end];
   const now = await currentPosture(sql, orgId);
   const n = async (q: string, params: unknown[] = p) => ((await sql.one(q, params)) ?? {}).n as number;
   const content: ReportContent = {
     organization: ((await sql.one("select name from organizations where id = $1", [orgId])) ?? {}).name,
     posture: now.posture,
-    postureBefore: (await sql.one("select posture from posture_history where org_id = $1 and day <= ($2::timestamptz at time zone 'utc')::date order by day desc limit 1", [orgId, start]))?.posture ?? null,
+    postureBefore:
+      (
+        await sql.one(
+          "select posture from posture_history where org_id = $1 and day <= ($2::timestamptz at time zone 'utc')::date order by day desc limit 1",
+          [orgId, start],
+        )
+      )?.posture ?? null,
     assets: now.assets,
+    unassessed: now.unassessed,
     domains: await sql.all("select root, status from domains where org_id = $1 order by root", [orgId]),
-    severity: Object.fromEntries((await sql.all("select severity, count(*)::int as n from findings where org_id = $1 and status in ('open','acknowledged') group by 1", [orgId])).map((r) => [r.severity, r.n])),
-    opened: await n("select count(distinct finding_id)::int as n from finding_events where org_id = $1 and kind in ('opened','reopened') and at >= $2 and at < $3"),
-    resolved: await n("select count(distinct finding_id)::int as n from finding_events where org_id = $1 and kind = 'resolved' and at >= $2 and at < $3"),
-    accepted: await n("select count(*)::int as n from findings where org_id = $1 and status = 'accepted'", [orgId]),
-    top: await sql.all("select f.title, a.hostname, f.severity, f.risk, f.status, f.opened_at from findings f join assets a on a.id = f.asset_id where f.org_id = $1 and f.status in ('open','acknowledged') order by f.risk desc, a.hostname limit 15", [orgId]),
-    changes: await sql.all("select c.title, a.hostname, c.at from changes c join assets a on a.id = c.asset_id where c.org_id = $1 and c.at >= $2 and c.at < $3 and c.significance = 'important' order by c.at desc limit 25", p),
-    expiring: await sql.all("select hostname, baseline->>'tls.expires' as expires from assets where org_id = $1 and state = 'active' and (baseline->>'tls.expires')::timestamptz < $2::timestamptz + interval '45 days' order by 2 limit 25", [orgId, end]),
+    severity: Object.fromEntries(
+      (
+        await sql.all(
+          "select f.severity, count(*)::int as n from findings f join assets a on a.id = f.asset_id where f.org_id = $1 and f.status in ('open','acknowledged') and a.state <> 'excluded' group by 1",
+          [orgId],
+        )
+      ).map((r) => [r.severity, r.n]),
+    ),
+    opened: await n(
+      "select count(distinct e.finding_id)::int as n from finding_events e join findings f on f.id = e.finding_id join assets a on a.id = f.asset_id where e.org_id = $1 and a.state <> 'excluded' and e.kind in ('opened','reopened') and e.at >= $2 and e.at < $3",
+    ),
+    resolved: await n(
+      "select count(distinct e.finding_id)::int as n from finding_events e join findings f on f.id = e.finding_id join assets a on a.id = f.asset_id where e.org_id = $1 and a.state <> 'excluded' and e.kind = 'resolved' and e.at >= $2 and e.at < $3",
+    ),
+    accepted: await n(
+      "select count(*)::int as n from findings f join assets a on a.id = f.asset_id where f.org_id = $1 and f.status = 'accepted' and a.state <> 'excluded'",
+      [orgId],
+    ),
+    top: await sql.all(
+      "select f.title, a.hostname, f.severity, f.risk, f.status, f.opened_at from findings f join assets a on a.id = f.asset_id where f.org_id = $1 and f.status in ('open','acknowledged') and a.state <> 'excluded' order by f.risk desc, a.hostname limit 15",
+      [orgId],
+    ),
+    changes: await sql.all(
+      "select c.title, a.hostname, c.at from changes c join assets a on a.id = c.asset_id where c.org_id = $1 and a.state <> 'excluded' and c.at >= $2 and c.at < $3 and c.significance = 'important' order by c.at desc limit 25",
+      p,
+    ),
+    expiring: await sql.all(
+      "select hostname, baseline->>'tls.expires' as expires from assets where org_id = $1 and state = 'active' and (baseline->>'tls.expires')::timestamptz < $2::timestamptz + interval '45 days' order by 2 limit 25",
+      [orgId, end],
+    ),
     scans: (await sql.one(
-      "select count(*) filter (where status = 'completed')::int as completed, count(*) filter (where status = 'failed')::int as failed, coalesce(sum((stats->>'requests')::int),0)::int as requests from scans where org_id = $1 and created_at >= $2 and created_at < $3", p,
+      "select count(*) filter (where status = 'completed')::int as completed, count(*) filter (where status = 'failed')::int as failed, coalesce(sum((stats->>'requests')::int),0)::int as requests from scans where org_id = $1 and created_at >= $2 and created_at < $3",
+      p,
     )) as ReportContent["scans"],
   };
-  const row = await sql.one("insert into reports (org_id, schedule_id, period_start, period_end, content, created_by) values ($1,$2,$3,$4,$5,$6) returning id", [orgId, scheduleId, start, end, JSON.stringify(content), by]);
+  const row = await sql.one(
+    "insert into reports (org_id, schedule_id, period_start, period_end, content, created_by) values ($1,$2,$3,$4,$5,$6) returning id",
+    [orgId, scheduleId, start, end, JSON.stringify(content), by],
+  );
   return { id: row?.id as string, content };
 }
 
@@ -61,11 +103,27 @@ export function renderReport(c: ReportContent, start: Date, end: Date): string {
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid #e6e9f0;overflow-wrap:anywhere;vertical-align:top}th{color:#5b6475;font-weight:500}@media print{body{margin:0}}</style></head><body>
 <h1>${esc(c.organization)} attack surface report</h1><p class="muted">${day(start)} to ${day(end)} (UTC)</p>
 <div class="stats">${stat(c.posture ?? "Not scored", delta === null ? "Posture out of 100" : `Posture out of 100 (${delta >= 0 ? "+" : ""}${delta} in period)`)}${stat(c.assets, "Scanned assets")}${stat(c.opened, "Findings opened")}${stat(c.resolved, "Findings resolved")}${stat(c.accepted, "Accepted risks")}</div>
-<h2>Fix first</h2>${table(["Priority", "Severity", "Finding", "Host", "Open since"], c.top.map((t) => [t.risk, t.severity, t.title, t.hostname, day(t.openedAt)]), "No open findings.")}
-<h2>Important changes</h2>${table(["Date", "Change", "Host"], c.changes.map((x) => [day(x.at), x.title, x.hostname]), "No important changes were observed in this period.")}
-<h2>Certificates expiring within 45 days</h2>${table(["Expires", "Host"], c.expiring.map((x) => [day(x.expires), x.hostname]), "None.")}
-<h2>Coverage</h2><p>${c.scans.completed} completed and ${c.scans.failed} failed scans made ${c.scans.requests} network requests. Every request is listed in the scan's receipts.</p>
-${table(["Domain", "Authorization"], c.domains.map((d) => [d.root, d.status]), "No domains have been added.")}
+<h2>Fix first</h2>${table(
+    ["Priority", "Severity", "Finding", "Host", "Open since"],
+    c.top.map((t) => [t.risk, t.severity, t.title, t.hostname, day(t.openedAt)]),
+    "No open findings.",
+  )}
+<h2>Important changes</h2>${table(
+    ["Date", "Change", "Host"],
+    c.changes.map((x) => [day(x.at), x.title, x.hostname]),
+    "No important changes were observed in this period.",
+  )}
+<h2>Certificates expiring within 45 days</h2>${table(
+    ["Expires", "Host"],
+    c.expiring.map((x) => [day(x.expires), x.hostname]),
+    "None.",
+  )}
+<h2>Coverage</h2><p>${c.scans.completed} completed and ${c.scans.failed} failed scans made ${c.scans.requests} network requests. Every request is listed in the scan's receipts.${c.unassessed ? ` ${c.unassessed} ${c.unassessed === 1 ? "asset" : "assets"} could not be assessed and ${c.unassessed === 1 ? "is" : "are"} not part of the score.` : ""}</p>
+${table(
+  ["Domain", "Authorization"],
+  c.domains.map((d) => [d.root, d.status]),
+  "No domains have been added.",
+)}
 <p class="muted">Aegis reports what it observed from outside. An absent finding means the check passed or did not apply, not that the system is secure.</p></body></html>`;
 }
 
@@ -73,14 +131,30 @@ export async function runScheduledReport(app: App, scheduleId: string, dueAt: st
   const s = await app.db.one("select * from report_schedules where id = $1", [scheduleId]);
   if (!s) return;
   const end = new Date(dueAt);
-  const start = new Date(end);
-  if (s.frequency === "monthly") start.setUTCMonth(start.getUTCMonth() - 1);
-  else start.setUTCDate(start.getUTCDate() - (s.frequency === "weekly" ? 7 : 1));
+  // Counted back on the schedule's own calendar: in UTC, a month ending late on the 31st would start on the wrong day.
+  const step = { daily: "1 day", weekly: "7 days", monthly: "1 month" }[s.frequency as "daily" | "weekly" | "monthly"];
+  const start = (
+    (await app.db.one("select (($1::timestamptz at time zone $2) - $3::interval) at time zone $2 as at", [
+      end,
+      s.timezone,
+      step,
+    ])) as { at: Date }
+  ).at;
   // A retry after a mail failure must not create a second report.
-  const existing = await app.db.one("select id, content from reports where schedule_id = $1 and period_end = $2", [scheduleId, end]);
+  const existing = await app.db.one("select id, content from reports where schedule_id = $1 and period_end = $2", [
+    scheduleId,
+    end,
+  ]);
   const r = existing ?? (await app.db.tx((sql) => generateReport(sql, s.orgId, start, end, "schedule", scheduleId)));
   if (s.recipients.length)
-    await sendMail(app, s.recipients, `${r.content.organization}: ${s.frequency} attack surface report`, `Posture: ${r.content.posture ?? "not scored"}\nOpened: ${r.content.opened}\nResolved: ${r.content.resolved}\n\n${app.config.AEGIS_PUBLIC_URL}/reports/${r.id}`, {
-      filename: `aegis-report-${day(end)}.html`, content: renderReport(r.content, start, end),
-    });
+    await sendMail(
+      app,
+      s.recipients,
+      `${r.content.organization}: ${s.frequency} attack surface report`,
+      `Posture: ${r.content.posture ?? "not scored"}\nOpened: ${r.content.opened}\nResolved: ${r.content.resolved}\n\n${app.config.AEGIS_PUBLIC_URL}/reports/${r.id}`,
+      {
+        filename: `aegis-report-${day(end)}.html`,
+        content: renderReport(r.content, start, end),
+      },
+    );
 }

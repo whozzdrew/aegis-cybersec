@@ -72,8 +72,9 @@ func setup() (*server, error) {
 		return nil, errors.New("PROBER_MAX_RPS must be a positive number")
 	}
 	e := &probe.Engine{
-		DNS:   &dnsx.Client{Server: resolver, Timeout: 4 * time.Second},
-		Guard: guard, Targets: limit.New(maxRPS), Resolver: limit.New(50), Timeout: 10 * time.Second,
+		Ledger: probe.NewLedger(),
+		DNS:    &dnsx.Client{Server: resolver, Timeout: 4 * time.Second},
+		Guard:  guard, Targets: limit.New(maxRPS), Resolver: limit.New(50), Timeout: 10 * time.Second,
 		UserAgent: "Aegis/" + version + " (authorized attack surface monitoring; " + env("AEGIS_CONTACT", "https://github.com/aegis-asm/aegis") + ")",
 	}
 	// Lab-only switches. They are refused unless the guard is already open, so
@@ -168,6 +169,13 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /v1/probe", s.with(grant.OpProbe, func(ctx context.Context, p *probe.Session, q *request) (any, error) {
 		return p.Probe(ctx, q.Hostname)
 	}))
+	// Accounts for requests whose response the caller never received. Any valid
+	// grant will do: it can only read what was sent under itself.
+	mux.HandleFunc("POST /v1/receipts", func(w http.ResponseWriter, r *http.Request) {
+		if g, _ := s.authorize(w, r, ""); g != nil {
+			reply(w, 200, map[string]any{"receipts": s.engine.Ledger.Close(r.Context(), g.ID)})
+		}
+	})
 	return mux
 }
 
@@ -175,27 +183,44 @@ var errBad = errors.New("invalid request")
 
 type handler func(context.Context, *probe.Session, *request) (any, error)
 
+// authorize reads the request and checks its grant, answering for itself when it refuses.
+// An empty op accepts any grant.
+func (s *server) authorize(w http.ResponseWriter, r *http.Request, op string) (*grant.Grant, *request) {
+	var q request
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&q); err != nil {
+		reply(w, 400, map[string]string{"error": errBad.Error()})
+		return nil, nil
+	}
+	g, err := grant.Verify(q.Grant, s.key, time.Now())
+	if err != nil {
+		slog.Warn("grant refused", "op", op, "err", err)
+		reply(w, 403, map[string]string{"error": err.Error()})
+		return nil, nil
+	}
+	if op != "" && !g.Permits(op) {
+		slog.Warn("operation not granted", "op", op, "grant", g.ID)
+		reply(w, 403, map[string]string{"error": "operation is not covered by this grant"})
+		return nil, nil
+	}
+	return g, &q
+}
+
 func (s *server) with(op string, h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var q request
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&q); err != nil {
-			reply(w, 400, map[string]string{"error": errBad.Error()})
+		g, q := s.authorize(w, r, op)
+		if g == nil {
 			return
 		}
-		g, err := grant.Verify(q.Grant, s.key, time.Now())
-		if err != nil {
-			slog.Warn("grant refused", "op", op, "err", err)
-			reply(w, 403, map[string]string{"error": err.Error()})
-			return
-		}
-		if !g.Permits(op) {
-			slog.Warn("operation not granted", "op", op, "grant", g.ID)
-			reply(w, 403, map[string]string{"error": "operation is not covered by this grant"})
-			return
-		}
-		ctx, cancel := context.WithDeadline(r.Context(), time.Unix(g.ExpiresAt, 0))
+		exp := time.Unix(g.ExpiresAt, 0)
+		ctx, cancel := context.WithDeadline(r.Context(), exp)
 		defer cancel()
-		out, err := h(ctx, s.engine.Session(g), &q)
+		done, err := s.engine.Ledger.Open(g.ID, exp, cancel)
+		if err != nil {
+			reply(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		defer done()
+		out, err := h(ctx, s.engine.Session(g), q)
 		switch {
 		case errors.Is(err, probe.ErrScope):
 			slog.Warn("out-of-scope target refused", "grant", g.ID, "root", g.Root, "host", q.Hostname)

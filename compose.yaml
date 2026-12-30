@@ -1,0 +1,121 @@
+# Quick start: see README.md. Settings: see docs/deployment.md.
+#
+# Secrets come from .env. They default to empty here so that this file still
+# parses before the keys exist, which is when keygen has to run. Starting any
+# service without its key fails with a message that names the missing variable.
+name: aegis
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-server-environment: &server-environment
+  DATABASE_URL: postgres://aegis:${POSTGRES_PASSWORD:-}@postgres:5432/aegis
+  AEGIS_GRANT_PRIVATE_KEY: ${AEGIS_GRANT_PRIVATE_KEY:-}
+  AEGIS_SECRET_KEY: ${AEGIS_SECRET_KEY:-}
+  AEGIS_PROBER_URL: http://prober:8090
+  AEGIS_PUBLIC_URL: ${AEGIS_PUBLIC_URL:-http://localhost:8080}
+  AEGIS_TRUST_PROXY: ${AEGIS_TRUST_PROXY:-false}
+  AEGIS_CT_ENABLED: ${AEGIS_CT_ENABLED:-true}
+  AEGIS_CT_URL: ${AEGIS_CT_URL:-https://crt.sh}
+  AEGIS_MAX_HOSTS_PER_SCAN: ${AEGIS_MAX_HOSTS_PER_SCAN:-500}
+  AEGIS_PROOF_GRACE_HOURS: ${AEGIS_PROOF_GRACE_HOURS:-72}
+  AEGIS_RECEIPT_RETENTION_DAYS: ${AEGIS_RECEIPT_RETENTION_DAYS:-90}
+  AEGIS_WEBHOOK_ALLOW_CIDRS: ${AEGIS_WEBHOOK_ALLOW_CIDRS:-}
+  SMTP_URL: ${SMTP_URL:-}
+  SMTP_FROM: ${SMTP_FROM:-Aegis <aegis@localhost>}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:17-bookworm
+    # Running as postgres from the start means the entrypoint needs no capabilities.
+    user: postgres
+    environment:
+      POSTGRES_USER: aegis
+      POSTGRES_DB: aegis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:mode=1777
+    shm_size: 128m
+    networks: [data]
+    healthcheck:
+      # Over TCP, because the entrypoint's temporary first-run server listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "aegis", "-d", "aegis"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # The only service that contacts monitored hosts. It gets the public key, has
+  # no database credentials and shares no network with Postgres.
+  prober:
+    <<: *hardening
+    image: aegis-prober
+    pull_policy: never # built here; never fetch this name from a public registry
+    build: { context: ., target: prober }
+    environment:
+      AEGIS_GRANT_PUBLIC_KEY: ${AEGIS_GRANT_PUBLIC_KEY:-}
+      AEGIS_CONTACT: ${AEGIS_CONTACT:-}
+      PROBER_MAX_RPS: ${PROBER_MAX_RPS:-10}
+      PROBER_RESOLVER: ${PROBER_RESOLVER:-}
+    networks: [probe, prober-egress]
+
+  api:
+    <<: *hardening
+    image: aegis-server
+    pull_policy: never
+    build: { context: ., target: server }
+    command: ["node", "--enable-source-maps", "dist/api.js"]
+    environment: *server-environment
+    ports:
+      - "127.0.0.1:${AEGIS_PORT:-8080}:8080"
+    tmpfs: [/tmp]
+    networks: [data, probe, web]
+    depends_on:
+      postgres: { condition: service_healthy }
+      prober: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # Outbound access is for certificate transparency lookups, webhooks and mail.
+  worker:
+    <<: *hardening
+    image: aegis-server
+    pull_policy: never
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    environment: *server-environment
+    tmpfs: [/tmp]
+    networks: [data, probe, worker-egress]
+    stop_grace_period: 30s
+    depends_on:
+      api: { condition: service_healthy } # the API applies migrations before it listens
+
+volumes:
+  postgres-data:
+
+networks:
+  data: { internal: true }
+  probe: { internal: true }
+  web:
+  prober-egress:
+  worker-egress:

@@ -1,0 +1,115 @@
+# Aegis
+
+Aegis watches the parts of your infrastructure that the internet can see. It finds the hosts under the domains you own, checks their DNS, certificates and web configuration, and tells you what is wrong and what has changed since last time.
+
+It scans only domains whose ownership has been proven, and it keeps a receipt of what it sent.
+
+![Overview page with the posture score, open findings and recent changes](docs/images/overview.png)
+
+## What is different about it
+
+**Permission is enforced where the packets leave.** One small program, the prober, makes all contact with monitored hosts. It acts only on a short-lived grant signed with Ed25519 that names one domain, its exclusions, a rate and a request budget, and it checks the target against that grant before every request. A bug in the web app or a tampered database row cannot widen a scan. [What this does and does not protect against](docs/security-model.md).
+
+**There is a receipt for each request.** You can see what was sent to which address, when, and what came back. [What Aegis sends](docs/what-aegis-sends.md) lists every kind of request, written so that a change board can approve it.
+
+**Scores are arithmetic you can check.** A priority is a short sum, shown next to the finding. There is no model behind it. [How scoring works](docs/scoring.md).
+
+**"Unknown" is a result.** If a check could not run because of a timeout, a resolver failure or a server error, Aegis says so. A failed check never closes a finding and never counts as a pass.
+
+![A finding with its evidence, its priority sum and a command to confirm it](docs/images/finding.png)
+
+Aegis is not a vulnerability scanner. It sends no exploit payloads, does not look for CVEs, does not scan ports beyond 80 and 443, and does not log in to anything. Use it alongside a scanner. [How it compares with other tools](docs/landscape.md).
+
+## Quick start with Docker
+
+You need Docker with Compose, and a domain where you can add a DNS record or a file.
+
+```sh
+git clone https://github.com/aegis-asm/aegis && cd aegis
+cp .env.example .env && chmod 600 .env
+docker compose build
+docker compose run --rm --no-deps -T api node dist/keygen.js >> .env
+docker compose run --rm --no-deps -T api node -p "'POSTGRES_PASSWORD=' + crypto.randomBytes(24).toString('hex')" >> .env
+docker compose up -d
+```
+
+The two `run` commands generate the signing keys and the database password, so nothing but Docker is needed. Run them once, and only after the build has finished.
+
+Open http://localhost:8080 and create the first account. Do this before you make the server reachable by others, because the first visitor becomes the owner. Then:
+
+1. Add your domain. Aegis shows a TXT record to publish.
+2. Publish it and choose Verify. The first scan starts within a minute.
+
+Compose publishes Aegis on 127.0.0.1 only. [Deployment](docs/deployment.md) covers TLS, backups, email and upgrades.
+
+## Try it without scanning anything real
+
+The repository contains a lab: a DNS server and a set of deliberately flawed web servers for the made-up domain `aegis-lab.test`, all on your own machine.
+
+You need Node 22.12 or newer, pnpm 10, Go 1.25 or newer, `openssl`, and PostgreSQL at `127.0.0.1:5432` with a database, user and password all named `aegis`.
+
+```sh
+pnpm install && pnpm dev --lab
+```
+
+Open http://localhost:5173, create an account and add `aegis-lab.test`. Then publish the record Aegis shows you, in the lab's DNS:
+
+```sh
+curl http://127.0.0.1:18099/ownership -d '{"value":"aegis-verify=..."}'
+```
+
+`pnpm dev` creates its own `.env`. If you already have one from the Docker steps, add `DATABASE_URL=postgres://aegis:aegis@127.0.0.1:5432/aegis` to it.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  user["Browser or CLI"] --> api
+  subgraph aegis["Aegis"]
+    api["API and web app"]
+    worker["Worker"]
+    db[("PostgreSQL")]
+    prober["Prober (Go)<br/>holds only the public key"]
+  end
+  api <--> db
+  worker <--> db
+  api -- "signed grant: ownership check" --> prober
+  worker -- "signed grant: scan" --> prober
+  prober -- "DNS queries" --> resolver["Your resolver"]
+  prober -- "ports 80 and 443" --> hosts["Verified hosts"]
+  worker -- "root domain, optional" --> ct["crt.sh"]
+  worker --> notify["Webhook, Slack, email"]
+```
+
+With the supplied Compose file, the prober cannot reach the database, and the database cannot reach the internet. [Architecture](docs/architecture.md) follows a scan from start to finish.
+
+## Status
+
+This is version 0.1. It works, it is tested, and it has not been audited by a third party. Before you rely on it, know its limits:
+
+- Twenty checks, all of configuration that is visible from outside. A host with no findings is not proven secure.
+- Only ports 80 and 443, and only the root path of each host. An application on another port or path is not seen.
+- Discovery is modest: certificate transparency, 73 conventional names, and names the hosts mention themselves. It misses hosts that appear in none of those.
+- Each host is observed at one of its addresses, from one place on the internet.
+- No password reset, single sign-on or second factor. Put it behind something that provides them if you need them.
+- The API and the worker hold the signing key. Someone who controls either can sign grants for domains you do not own.
+
+## Documentation
+
+|                                              |                                                         |
+| -------------------------------------------- | ------------------------------------------------------- |
+| [What Aegis sends](docs/what-aegis-sends.md) | Every network request, the rates, and how to block them |
+| [Security model](docs/security-model.md)     | Trust boundaries, and what they do not cover            |
+| [Architecture](docs/architecture.md)         | Components and the life of a scan                       |
+| [Deployment](docs/deployment.md)             | Settings, TLS, backups, upgrades                        |
+| [Command line](docs/cli.md)                  | `aegis`, including use in CI                            |
+| [API](docs/api.md)                           | Authentication, endpoints, webhooks                     |
+| [Scoring](docs/scoring.md)                   | Priority and posture arithmetic                         |
+| [Writing a rule](docs/writing-a-rule.md)     | Adding a check                                          |
+| [Landscape](docs/landscape.md)               | Other tools, and when to choose them                    |
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+Aegis is licensed under [Apache-2.0](LICENSE).

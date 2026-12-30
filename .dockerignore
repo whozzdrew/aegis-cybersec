@@ -1,0 +1,13 @@
+# Allow only what the images are built from.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps
+!packages
+!prober
+**/node_modules
+**/dist
+**/.env*
+**/*.log

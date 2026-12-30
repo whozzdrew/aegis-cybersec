@@ -1,4 +1,4 @@
-import { randomUUID, type KeyObject } from "node:crypto";
+import { type KeyObject, randomUUID } from "node:crypto";
 import { type DnsResult, type GrantClaims, type ProbeResult, type Receipt, signGrant } from "@aegis/core";
 
 export interface DomainRow {
@@ -14,6 +14,7 @@ export interface DomainRow {
   intervalHours: number;
   paused: boolean;
   lastProofAt: Date | null;
+  firstMissingAt: Date | null;
 }
 
 export interface VerifyResult {
@@ -22,26 +23,68 @@ export interface VerifyResult {
   receipts: Receipt[];
 }
 
+/** A call that gave no answer. Whatever was sent before it failed is in `receipts`. */
+export class ProberError extends Error {
+  constructor(
+    message: string,
+    readonly receipts: Receipt[],
+    readonly accounted: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+// The prober already removes NUL, which PostgreSQL cannot store. This text comes
+// from monitored hosts, so it is worth making sure.
+const parse = (text: string) => JSON.parse(text, (_k, v) => (typeof v === "string" ? v.replaceAll("\0", "") : v));
+
+/** Each grant covers one call, so its receipts are exactly that call's traffic. */
 export class Prober {
-  constructor(private readonly url: string, private readonly key: KeyObject) {}
+  constructor(
+    private readonly url: string,
+    private readonly key: KeyObject,
+  ) {}
 
   private grant(d: DomainRow, scan: string, ops: GrantClaims["ops"], budget: number) {
     return signGrant(this.key, {
-      gid: randomUUID(), scan, org: d.orgId, root: d.root, sub: d.subdomains, exclude: d.exclude, ops, rps: d.maxRps, budget,
+      gid: randomUUID(),
+      scan,
+      org: d.orgId,
+      root: d.root,
+      sub: d.subdomains,
+      exclude: d.exclude,
+      ops,
+      rps: d.maxRps,
+      budget,
     });
   }
 
-  private async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-    let res: Response;
+  private send(path: string, body: unknown, signal: AbortSignal) {
+    return fetch(new URL(path, this.url), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  }
+
+  private async post<T>(path: string, body: { grant: string; [k: string]: unknown }, signal: AbortSignal): Promise<T> {
+    let why = "The prober is not reachable. Check that it is running and that AEGIS_PROBER_URL is correct.";
     try {
-      res = await fetch(new URL(path, this.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
+      const res = await this.send(path, body, signal);
+      const json = parse(await res.text());
+      if (res.ok) return json as T;
+      why = `Prober refused the request: ${json.error ?? res.status}`;
     } catch (e) {
-      if (signal?.aborted) throw e;
-      throw new Error("The prober is not reachable. Check that it is running and that AEGIS_PROBER_URL is correct.");
+      if (signal.aborted) why = signal.reason instanceof Error ? signal.reason.message : "The request was stopped.";
+      else if (e instanceof SyntaxError) why = "The prober sent an unreadable answer.";
     }
-    const json = (await res.json()) as T & { error?: string };
-    if (!res.ok) throw new Error(`Prober refused the request: ${json.error ?? res.status}`);
-    return json;
+    // Stops the work if it is still running, and collects what it had sent.
+    const rest = await this.send("/v1/receipts", { grant: body.grant }, AbortSignal.timeout(10_000))
+      .then(async (r) => (r.ok ? (parse(await r.text()) as { receipts: Receipt[] }).receipts : null))
+      .catch(() => null);
+    throw new ProberError(why, rest ?? [], rest !== null, { cause: signal.reason });
   }
 
   /** The only call that may name an unverified domain. The prober fetches the challenge and nothing else. */
@@ -61,5 +104,6 @@ export class Prober {
   resolve = (grant: string, names: string[], signal: AbortSignal) =>
     this.post<{ results: Record<string, DnsResult>; receipts: Receipt[] }>("/v1/resolve", { grant, names }, signal);
 
-  probe = (grant: string, hostname: string, signal: AbortSignal) => this.post<ProbeResult>("/v1/probe", { grant, hostname }, signal);
+  probe = (grant: string, hostname: string, signal: AbortSignal) =>
+    this.post<ProbeResult>("/v1/probe", { grant, hostname }, signal);
 }

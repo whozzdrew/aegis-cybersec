@@ -85,7 +85,11 @@ export function diff(before: Baseline, after: Baseline): Change[] {
   }
   if (changed("dns.address")) {
     const near = sameNetworks(list(before["dns.address"]), list(after["dns.address"]));
-    add("dns.address", near ? "Addresses rotated within the same network" : "Addresses changed", near ? "routine" : "notable");
+    add(
+      "dns.address",
+      near ? "Addresses rotated within the same network" : "Addresses changed",
+      near ? "routine" : "notable",
+    );
   }
   if (changed("dns.cname")) add("dns.cname", "CNAME target changed", "important");
   if (changed("dns.ns")) add("dns.ns", "Name servers changed", "important");

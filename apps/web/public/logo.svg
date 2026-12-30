@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="277 220 702 783" role="img" aria-label="Aegis">
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="610" y1="260" x2="350" y2="750"><stop stop-color="#6eeaff"/><stop offset=".3" stop-color="#38acff"/><stop offset=".62" stop-color="#0a6bff"/><stop offset="1" stop-color="#002a88"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="628" y1="270" x2="900" y2="470"><stop stop-color="#4cc6ff"/><stop offset=".55" stop-color="#2490ff"/><stop offset="1" stop-color="#0d6cff"/></linearGradient>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="930" y1="430" x2="880" y2="780"><stop stop-color="#0038ab"/><stop offset=".5" stop-color="#1278ff"/><stop offset="1" stop-color="#4accff"/></linearGradient>
+    <linearGradient id="d" gradientUnits="userSpaceOnUse" x1="640" y1="960" x2="800" y2="780"><stop stop-color="#2591ff"/><stop offset=".6" stop-color="#58d8ff"/><stop offset="1" stop-color="#3cb4ff"/></linearGradient>
+    <linearGradient id="e" gradientUnits="userSpaceOnUse" x1="430" y1="780" x2="640" y2="930"><stop stop-color="#1f8bff"/><stop offset=".45" stop-color="#0a66f7"/><stop offset="1" stop-color="#002a88"/></linearGradient>
+    <linearGradient id="f" gradientUnits="userSpaceOnUse" x1="628" y1="470" x2="440" y2="750"><stop stop-color="#6eeaff"/><stop offset="1" stop-color="#2a97ff"/></linearGradient>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="628" y1="500" x2="830" y2="750"><stop stop-color="#45bdff"/><stop offset=".55" stop-color="#0a69ff"/><stop offset="1" stop-color="#002a88"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M628 236C520 300 402 351 289 389v45c1 126 24 236 80 316 13-34 38-69 62-98-18-62-28-122-28-190 78-25 155-62 225-105z"/>
+  <path fill="url(#b)" d="M628 236c108 64 224 115 337 153v8c-31 34-70 65-113 90v-23c-79-28-154-64-224-107z"/>
+  <path fill="url(#c)" d="M965 397c3 140-14 280-97 383 6-39-23-88-46-123 21-56 31-113 30-170 43-25 82-56 113-90z"/>
+  <path fill="url(#d)" d="M868 780c-66 87-151 149-240 207V856c49-29 92-63 129-104z"/>
+  <path fill="url(#e)" d="m401 800 99-55c35 43 78 81 128 111v131c-86-55-168-111-227-187z"/>
+  <path fill="url(#f)" d="M628 447 409 763l219-153z"/>
+  <path fill="url(#g)" d="m628 447 163 233c22 32 43 62 46 82L628 610z"/>
+</svg>

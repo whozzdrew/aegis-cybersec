@@ -48,6 +48,8 @@ create table api_tokens (
   prefix text not null,
   token_hash text not null unique,
   role member_role not null check (role <> 'owner'),
+  -- A token never outlives its creator's membership.
+  created_by uuid not null references users on delete cascade,
   created_at timestamptz not null default now(),
   expires_at timestamptz,
   last_used_at timestamptz
@@ -73,6 +75,8 @@ create table domains (
   last_proof_at timestamptz,
   last_check_at timestamptz,
   last_check_detail text,
+  -- Start of the current run of definite "missing" answers. Failed lookups do not touch it.
+  first_missing_at timestamptz,
   next_scan_at timestamptz,
   created_at timestamptz not null default now(),
   unique (org_id, root),
@@ -134,7 +138,8 @@ create index observations_asset on observations (asset_id, observed_at desc);
 
 create table receipts (
   id bigint generated always as identity primary key,
-  scan_id uuid not null references scans on delete cascade,
+  domain_id uuid not null references domains on delete cascade,
+  scan_id uuid references scans on delete cascade, -- null for an ownership check outside a scan
   at timestamptz not null,
   proto text not null,
   host text not null,
@@ -145,6 +150,7 @@ create table receipts (
   ms int not null
 );
 create index receipts_scan on receipts (scan_id, id);
+create index receipts_domain on receipts (domain_id, id) where scan_id is null;
 
 create table changes (
   id bigint generated always as identity primary key,

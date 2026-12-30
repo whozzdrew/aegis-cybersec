@@ -7,7 +7,9 @@ import type { Config } from "./config";
  * force: certificate transparency finds far more with far less noise.
  */
 export const COMMON_LABELS =
-  "www api app admin auth sso login id account portal dashboard dev staging stage test qa uat sandbox demo beta preprod internal intranet vpn remote gateway git gitlab jenkins ci registry grafana kibana prometheus status monitoring logs mail smtp imap webmail autodiscover mx cdn static assets media img files download upload docs help support blog shop store pay billing crm erp jira wiki confluence db backup ftp m mobile ws graphql old legacy".split(" ");
+  "www api app admin auth sso login id account portal dashboard dev staging stage test qa uat sandbox demo beta preprod internal intranet vpn remote gateway git gitlab jenkins ci registry grafana kibana prometheus status monitoring logs mail smtp imap webmail autodiscover mx cdn static assets media img files download upload docs help support blog shop store pay billing crm erp jira wiki confluence db backup ftp m mobile ws graphql old legacy".split(
+    " ",
+  );
 
 export interface CtOutcome {
   status: "ok" | "disabled" | "unavailable";
@@ -21,7 +23,10 @@ export async function certificateTransparency(root: string, config: Config, sign
   const url = new URL("/", config.AEGIS_CT_URL);
   url.search = new URLSearchParams({ q: `%.${root}`, output: "json", exclude: "expired", deduplicate: "Y" }).toString();
   try {
-    const res = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]), headers: { "user-agent": "Aegis (attack surface monitoring)" } });
+    const res = await fetch(url, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+      headers: { "user-agent": "Aegis (attack surface monitoring)" },
+    });
     if (!res.ok) return { status: "unavailable", names: [], detail: `${url.host} answered ${res.status}.` };
     const names = new Set<string>();
     for (const row of JSON.parse(await readLimited(res, 32 << 20)) as { name_value?: string }[])
@@ -33,7 +38,11 @@ export async function certificateTransparency(root: string, config: Config, sign
   } catch (e) {
     signal.throwIfAborted();
     const timeout = e instanceof Error && e.name === "TimeoutError";
-    return { status: "unavailable", names: [], detail: timeout ? `${url.host} did not answer within 45 seconds.` : `${url.host} could not be read.` };
+    return {
+      status: "unavailable",
+      names: [],
+      detail: timeout ? `${url.host} did not answer within 45 seconds.` : `${url.host} could not be read.`,
+    };
   }
 }
 

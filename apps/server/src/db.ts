@@ -1,4 +1,4 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
 export type Row = Record<string, any>;
@@ -50,7 +50,9 @@ export async function migrate(db: Db, log: (m: string) => void = () => {}) {
   const files = (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
   await db.tx(async (sql) => {
     await sql.run("select pg_advisory_xact_lock(4217001)");
-    await sql.run("create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())");
+    await sql.run(
+      "create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())",
+    );
     const done = new Set((await sql.all("select name from schema_migrations")).map((r) => r.name));
     for (const f of files.filter((f) => !done.has(f))) {
       await sql.run(await readFile(new URL(f, dir), "utf8"));

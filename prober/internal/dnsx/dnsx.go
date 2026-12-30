@@ -82,7 +82,17 @@ type Client struct {
 	Timeout time.Duration
 }
 
-func (c *Client) Query(ctx context.Context, name string, t Type) (*Response, error) {
+// Exchange describes one message sent to the resolver. A single Query can need
+// several: a retry after a timeout, or TCP after a truncated answer.
+type Exchange struct {
+	Network string // udp | tcp
+	Start   time.Time
+	Status  string // response code, empty when Err is set
+	Err     error
+}
+
+// Query calls seen, if not nil, once for every exchange it performs.
+func (c *Client) Query(ctx context.Context, name string, t Type, seen func(Exchange)) (*Response, error) {
 	var id [2]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
@@ -91,17 +101,27 @@ func (c *Client) Query(ctx context.Context, name string, t Type) (*Response, err
 	if err != nil {
 		return nil, err
 	}
+	ask := func(network string) (raw []byte, resp *Response, err error) {
+		x := Exchange{Network: network, Start: time.Now()}
+		if raw, err = c.exchange(ctx, network, msg); err == nil {
+			if resp, err = parse(raw, binary.BigEndian.Uint16(id[:]), name, t); err == nil {
+				x.Status = resp.Status()
+			}
+		}
+		x.Err = err
+		if seen != nil {
+			seen(x)
+		}
+		return raw, resp, err
+	}
 	var last error
 	for range 2 {
-		raw, err := c.exchange(ctx, "udp", msg)
-		if err == nil && len(raw) > 2 && raw[2]&0x02 != 0 { // truncated: retry over TCP
-			raw, err = c.exchange(ctx, "tcp", msg)
+		raw, resp, err := ask("udp")
+		if len(raw) > 2 && raw[2]&0x02 != 0 { // truncated, and so possibly unparsable: retry over TCP
+			_, resp, err = ask("tcp")
 		}
 		if err == nil {
-			var resp *Response
-			if resp, err = parse(raw, binary.BigEndian.Uint16(id[:]), name, t); err == nil {
-				return resp, nil
-			}
+			return resp, nil
 		}
 		last = err
 		if ctx.Err() != nil {
@@ -123,6 +143,7 @@ func (c *Client) exchange(ctx context.Context, network string, msg []byte) ([]by
 		deadline = dl
 	}
 	_ = conn.SetDeadline(deadline)
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })() // cancelling interrupts a blocked read
 	if network == "tcp" {
 		framed := binary.BigEndian.AppendUint16(make([]byte, 0, len(msg)+2), uint16(len(msg)))
 		if _, err := conn.Write(append(framed, msg...)); err != nil {
@@ -170,6 +191,28 @@ func buildQuery(id uint16, name string, t Type) ([]byte, error) {
 	return append(b, 0, 0, 41, 0x04, 0xd0, 0, 0, 0, 0, 0, 0), nil
 }
 
+// writeLabel escapes unusual bytes as \DDD (RFC 1035, 5.1). Dropping them would
+// turn a hostile label into a different, innocent-looking name.
+func writeLabel(sb *strings.Builder, l []byte) {
+	for _, c := range l {
+		if c <= ' ' || c >= 0x7f || c == '.' || c == '\\' {
+			fmt.Fprintf(sb, "\\%03d", c)
+		} else {
+			sb.WriteByte(c)
+		}
+	}
+}
+
+// text keeps printable characters only; NUL in particular cannot be stored.
+func text(b string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(b, "\uFFFD"))
+}
+
 func readName(m []byte, off int) (string, int, error) {
 	var sb strings.Builder
 	end := -1
@@ -201,7 +244,7 @@ func readName(m []byte, off int) (string, int, error) {
 			if sb.Len() > 0 {
 				sb.WriteByte('.')
 			}
-			sb.Write(m[off+1 : off+1+n])
+			writeLabel(&sb, m[off+1:off+1+n])
 			off += 1 + n
 		}
 	}
@@ -269,13 +312,12 @@ func rdata(m []byte, off, n int, t Type) (string, bool, error) {
 			sb.Write(d[i+1 : i+1+l])
 			i += 1 + l
 		}
-		return strings.ToValidUTF8(strings.ReplaceAll(sb.String(), "\x00", ""), "\uFFFD"), true, nil
+		return text(sb.String()), true, nil
 	case CAA:
 		if n < 2 || 2+int(d[1]) > n {
 			return "", false, errFormat
 		}
-		v := strings.ToValidUTF8(string(d[2+int(d[1]):]), "\uFFFD")
-		return fmt.Sprintf("%d %s %q", d[0], strings.ToValidUTF8(string(d[2:2+int(d[1])]), ""), v), true, nil
+		return fmt.Sprintf("%d %s %q", d[0], text(string(d[2:2+int(d[1])])), text(string(d[2+int(d[1]):]))), true, nil
 	}
 	return "", false, nil
 }

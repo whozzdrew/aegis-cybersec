@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typescript:
+    name: Lint, types and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  prober:
+    name: Prober
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run: { working-directory: prober }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: prober/go.mod, cache: false }
+      - name: Formatting
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: Fuzz the DNS parser briefly
+        run: go test ./internal/dnsx -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: prober/go.mod, cache: false }
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: openssl version
+      - run: pnpm test:integration
+
+  images:
+    name: Docker images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Compose parses before any secret exists
+        run: docker compose config --quiet
+      - run: docker compose build
+      - name: Create secrets as the quick start describes
+        run: |
+          cp .env.example .env
+          docker compose run --rm --no-deps -T api node dist/keygen.js >> .env
+          docker compose run --rm --no-deps -T api node -p "'POSTGRES_PASSWORD=' + crypto.randomBytes(24).toString('hex')" >> .env
+      - name: Start everything and check that it becomes healthy
+        run: |
+          docker compose up --detach --wait --wait-timeout 120
+          curl --fail --silent --show-error http://127.0.0.1:8080/healthz
+      - name: Postgres is out of the prober's reach
+        run: |
+          address=$(docker inspect -f '{{.NetworkSettings.Networks.aegis_data.IPAddress}}' "$(docker compose ps -q postgres)")
+          docker run --rm --network "container:$(docker compose ps -q prober)" -e ADDRESS="$address" node:22-bookworm-slim node -e '
+            const s = require("net").connect({ host: process.env.ADDRESS, port: 5432, timeout: 3000 });
+            s.on("connect", () => { console.error("the prober can reach Postgres"); process.exit(1); });
+            s.on("timeout", () => process.exit(0));
+            s.on("error", () => process.exit(0));'
+      - if: failure()
+        run: docker compose logs --no-color

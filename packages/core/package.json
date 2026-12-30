@@ -5,6 +5,10 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": "./src/index.ts",
-  "scripts": { "typecheck": "tsc -p ." },
-  "dependencies": { "tldts": "^7.0.0" }
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "tldts": "^7.0.0"
+  }
 }

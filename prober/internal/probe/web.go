@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"html"
 	"io"
 	"net"
@@ -57,7 +58,7 @@ func (s *Session) tls(ctx context.Context, host string, addr netip.Addr) TLSResu
 			if err != nil {
 				st, err = old, nil // the server speaks nothing newer
 			}
-		} else if c := classify(lerr); c == "error" {
+		} else if refusesVersion(lerr) {
 			legacy = "rejected"
 		}
 	}
@@ -70,6 +71,22 @@ func (s *Session) tls(ctx context.Context, host string, addr netip.Addr) TLSResu
 	}
 	return r
 }
+
+// refusesVersion distinguishes a server that answered "no" from a connection
+// that merely broke, which a middlebox or an overloaded host can also cause.
+func refusesVersion(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "remote error" || strings.Contains(err.Error(), "protocol version")
+}
+
+// anyCipher offers every suite Go implements, so that a server limited to old
+// ones is described rather than mistaken for one that refuses.
+var anyCipher = func() (ids []uint16) {
+	for _, c := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		ids = append(ids, c.ID)
+	}
+	return
+}()
 
 func (s *Session) handshake(ctx context.Context, host string, addr netip.Addr, lo, hi uint16) (*tls.ConnectionState, error) {
 	if err := s.acquire(ctx, host, false); err != nil {
@@ -84,7 +101,7 @@ func (s *Session) handshake(ctx context.Context, host string, addr netip.Addr, l
 		defer raw.Close()
 		// Verification is disabled so that a broken certificate can be
 		// described; inspect() then verifies it explicitly. No data is sent.
-		c := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: lo, MaxVersion: hi})
+		c := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: lo, MaxVersion: hi, CipherSuites: anyCipher})
 		if err = c.HandshakeContext(ctx); err == nil {
 			st = c.ConnectionState()
 		}
@@ -97,12 +114,24 @@ func (s *Session) handshake(ctx context.Context, host string, addr netip.Addr, l
 	return &st, nil
 }
 
+// storable clamps a date to years 1 to 9999, the range JSON and SQL can express.
+func storable(t time.Time) time.Time {
+	t = t.UTC()
+	if t.Year() < 1 {
+		return time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if t.Year() > 9999 {
+		return time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	}
+	return t
+}
+
 func (s *Session) inspect(host string, chain []*x509.Certificate) *CertInfo {
 	leaf := chain[0]
 	sum := sha256.Sum256(leaf.Raw)
 	c := &CertInfo{
 		Fingerprint: hex.EncodeToString(sum[:]), Subject: clean(leaf.Subject.String()), Issuer: clean(leaf.Issuer.String()),
-		Serial: leaf.SerialNumber.Text(16), Names: []string{}, NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
+		Serial: leaf.SerialNumber.Text(16), Names: []string{}, NotBefore: storable(leaf.NotBefore), NotAfter: storable(leaf.NotAfter),
 		Signature: leaf.SignatureAlgorithm.String(), Key: leaf.PublicKeyAlgorithm.String(),
 		SelfSigned: leaf.CheckSignatureFrom(leaf) == nil || (len(chain) == 1 && leaf.Subject.String() == leaf.Issuer.String()),
 		HostnameOK: leaf.VerifyHostname(host) == nil,
@@ -231,7 +260,7 @@ func (s *Session) get(ctx context.Context, host string, addr netip.Addr, scheme,
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, max)) // a partial body is still an answer
-	rec.Outcome = resp.Status
+	rec.Outcome = clip(resp.Status, 100)
 	s.record(rec, start)
 	return body, resp, nil
 }
@@ -244,7 +273,8 @@ type SecurityTxt struct {
 
 func (s *Session) securityTxt(ctx context.Context, host string, addr netip.Addr) *SecurityTxt {
 	body, resp, err := s.get(ctx, host, addr, "https", "/.well-known/security.txt", 16<<10, false)
-	if err != nil || resp.StatusCode >= 500 || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
+	// A 403 or 429 is about this client, not about the file.
+	if err != nil || (resp.StatusCode != 200 && resp.StatusCode != 404 && resp.StatusCode != 410) {
 		return &SecurityTxt{Status: "unknown"}
 	}
 	out := &SecurityTxt{Status: "absent"}

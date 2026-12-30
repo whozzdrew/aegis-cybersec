@@ -34,6 +34,9 @@ func TestParse(t *testing.T) {
 		{CNAME, []byte{3, 'W', 'W', 'W', 0xc0, 12}, "www.example.com"},
 		{TXT, []byte{3, 'a', 'b', 'c', 2, 'd', 'e'}, "abcde"},
 		{CAA, append([]byte{0, 5}, "issueca.test"...), `0 issue "ca.test"`},
+		{CNAME, []byte{4, 'a', 0, '.', 'b', 0xc0, 12}, `a\000\046b.example.com`}, // hostile labels stay recognisable
+		{TXT, []byte{3, 'a', 0, 'b'}, "ab"},
+		{CAA, []byte{0, 3, 'i', 0, 's', 'x', 0}, `0 is "x"`},
 	}
 	for _, c := range cases {
 		r, err := parse(answer(c.t, 0, c.rdata), 7, "example.com", c.t)

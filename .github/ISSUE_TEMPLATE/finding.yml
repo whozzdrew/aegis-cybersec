@@ -1,0 +1,24 @@
+name: Wrong finding
+description: A check reported something that is not true, or missed something it should have reported
+labels: [rules]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Replace hostnames you do not want to disclose.
+  - type: input
+    id: rule
+    attributes:
+      label: Rule
+      placeholder: http.hsts
+    validations: { required: true }
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence shown by Aegis
+    validations: { required: true }
+  - type: textarea
+    id: actual
+    attributes:
+      label: What is actually the case?
+      description: Output of the command under "Check it yourself" helps most.
+    validations: { required: true }

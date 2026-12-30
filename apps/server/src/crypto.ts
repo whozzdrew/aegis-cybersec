@@ -6,7 +6,9 @@ export const randomToken = (bytes = 32) => randomBytes(bytes).toString("base64ur
 const N = 2 ** 16;
 const kdf = (password: string, salt: Buffer, n: number) =>
   new Promise<Buffer>((ok, no) =>
-    scrypt(password.normalize("NFKC"), salt, 32, { N: n, r: 8, p: 1, maxmem: 256 * n * 8 }, (e, k) => (e ? no(e) : ok(k))),
+    scrypt(password.normalize("NFKC"), salt, 32, { N: n, r: 8, p: 1, maxmem: 256 * n * 8 }, (e, k) =>
+      e ? no(e) : ok(k),
+    ),
   );
 
 export async function hashPassword(password: string) {
