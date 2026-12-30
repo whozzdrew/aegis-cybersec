@@ -8,7 +8,7 @@ It scans only domains whose ownership has been proven, and it keeps a receipt of
 
 ## What is different about it
 
-**Permission is enforced where the packets leave.** One small program, the prober, makes all contact with monitored hosts. It acts only on a short-lived grant signed with Ed25519 that names one domain, its exclusions, a rate and a request budget, and it checks the target against that grant before every request. A bug in the web app or a tampered database row cannot widen a scan. [What this does and does not protect against](docs/security-model.md).
+**Permission is enforced where the packets leave.** One small program, the prober, makes all contact with monitored hosts. It acts only on a short-lived grant signed with Ed25519 that names one domain, its exclusions, a rate and a request budget, and it checks the target against that grant before every request. A mistake in discovery, in the job queue or in a hostname a target supplies cannot reach outside that grant. The API and worker hold the signing key, so someone who controls them can still issue grants. [What this does and does not protect against](docs/security-model.md).
 
 **There is a receipt for each request.** You can see what was sent to which address, when, and what came back. [What Aegis sends](docs/what-aegis-sends.md) lists every kind of request, written so that a change board can approve it.
 
@@ -17,6 +17,8 @@ It scans only domains whose ownership has been proven, and it keeps a receipt of
 **"Unknown" is a result.** If a check could not run because of a timeout, a resolver failure or a server error, Aegis says so. A failed check never closes a finding and never counts as a pass.
 
 ![A finding with its evidence, its priority sum and a command to confirm it](docs/images/finding.png)
+
+Both screenshots show the local lab described below, not a real organization.
 
 Aegis is not a vulnerability scanner. It sends no exploit payloads, does not look for CVEs, does not scan ports beyond 80 and 443, and does not log in to anything. Use it alongside a scanner. [How it compares with other tools](docs/landscape.md).
 
