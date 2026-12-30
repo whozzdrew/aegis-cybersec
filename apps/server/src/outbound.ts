@@ -1,0 +1,54 @@
+import { type LookupFunction, BlockList, isIP } from "node:net";
+import { lookup as dnsLookup } from "node:dns";
+import http from "node:http";
+import https from "node:https";
+
+const blocked = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
+] as const) blocked.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [["::", 127], ["::ffff:0:0", 96], ["64:ff9b::", 96], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]] as const) blocked.addSubnet(net, bits, "ipv6");
+
+export function addressAllowed(ip: string, allowCidrs: string): boolean {
+  const family = isIP(ip) === 6 ? "ipv6" : "ipv4";
+  const allow = new BlockList();
+  for (const c of allowCidrs.split(",").map((s) => s.trim()).filter(Boolean)) {
+    const [net = "", bits = ""] = c.split("/");
+    allow.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
+  }
+  return allow.check(ip, family) || !blocked.check(ip, family);
+}
+
+/**
+ * Sends JSON to a user-supplied URL. The address is checked at connection time,
+ * so neither a literal IP nor a DNS answer can point Aegis at internal services.
+ */
+export function postJson(url: string, body: string, headers: Record<string, string>, allowCidrs: string): Promise<void> {
+  const u = new URL(url);
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  const refuse = () => new Error("The webhook address is private or reserved. Add it to AEGIS_WEBHOOK_ALLOW_CIDRS to allow it.");
+  if (isIP(host) && !addressAllowed(host, allowCidrs)) return Promise.reject(refuse());
+  const lookup: LookupFunction = (name, opts, cb) =>
+    dnsLookup(name, { ...opts, all: true }, (err, found) => {
+      if (err) return cb(err, "", 0);
+      const ok = found.filter((a) => addressAllowed(a.address, allowCidrs));
+      const first = ok[0];
+      if (!first) return cb(refuse(), "", 0);
+      if (opts.all) (cb as unknown as (e: null, a: typeof ok) => void)(null, ok);
+      else cb(null, first.address, first.family);
+    });
+  return new Promise((resolve, reject) => {
+    const req = (u.protocol === "https:" ? https : http).request(
+      u,
+      { method: "POST", lookup, timeout: 10_000, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), "user-agent": "Aegis", ...headers } },
+      (res) => {
+        res.resume();
+        const code = res.statusCode ?? 0;
+        code >= 200 && code < 300 ? resolve() : reject(new Error(`The endpoint answered ${code}.`));
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("The endpoint did not answer within 10 seconds.")));
+    req.on("error", reject);
+    req.end(body);
+  });
+}
