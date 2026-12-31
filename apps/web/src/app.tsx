@@ -20,7 +20,7 @@ import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-rou
 import { ApiError, api, type Me, OrgContext, type ScanRow, useApi, useOrg } from "./api";
 import { AssetPage } from "./pages/asset";
 import { Assets } from "./pages/assets";
-import { InvitePage, Login, Setup } from "./pages/auth";
+import { ForgotPassword, InvitePage, Login, ResetPassword, Setup } from "./pages/auth";
 import { Changes } from "./pages/changes";
 import { DomainPage } from "./pages/domain";
 import { Domains } from "./pages/domains";
@@ -38,6 +38,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password/:token" element={<ResetPassword />} />
       <Route path="/setup" element={<Setup />} />
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route element={<Shell />}>

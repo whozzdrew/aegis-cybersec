@@ -4,7 +4,7 @@ export type ConnStatus = "ok" | "refused" | "timeout" | "unreachable" | "error" 
 
 export interface Receipt {
   at: string;
-  proto: "dns" | "tls" | "http" | "https";
+  proto: "dns" | "tcp" | "tls" | "http" | "https";
   host: string;
   address?: string;
   port?: number;
@@ -82,6 +82,51 @@ export interface ActiveResult {
   bodySnippet: string;
 }
 
+export type PortCategory = "database" | "remote-admin" | "cleartext" | "container" | "fileshare" | "web-alt" | "mail";
+
+export interface PortResult {
+  port: number;
+  service: string;
+  category: PortCategory;
+  status: "open" | ConnStatus;
+  banner?: string;
+  unauth?: boolean;
+}
+
+export interface CrawlForm {
+  page: string;
+  action: string;
+  method: string;
+  hasPassword: boolean;
+  hasCsrfToken: boolean;
+  cleartextAction: boolean;
+  crossOriginAction: boolean;
+}
+
+export interface CrawlSecretLeak {
+  page: string;
+  kind: string;
+  prefix: string;
+}
+
+export interface CrawlCorsIssue {
+  page: string;
+  allowOrigin: string;
+  allowCredentials: boolean;
+  reflected: boolean;
+}
+
+export interface CrawlResult {
+  pagesVisited: number;
+  endpoints: string[];
+  forms: CrawlForm[];
+  mixedContent: { page: string; url: string }[];
+  corsIssues: CrawlCorsIssue[];
+  insecureCookies: { page: string; name: string; missingSecure: boolean; missingHttpOnly: boolean }[];
+  secretLeaks: CrawlSecretLeak[];
+  technologies: string[];
+}
+
 export interface ProbeResult {
   hostname: string;
   observedAt: string;
@@ -92,6 +137,10 @@ export interface ProbeResult {
   securityTxt: { status: "present" | "absent" | "unknown"; contact?: string; expires?: string } | null;
   /** Present only when the scan ran active checks. */
   active?: ActiveResult | null;
+  /** Present only when the scan ran non-80/443 port checks. */
+  ports?: PortResult[] | null;
+  /** Present only when the scan ran bounded same-origin crawling. */
+  crawl?: CrawlResult | null;
   receipts: Receipt[];
 }
 

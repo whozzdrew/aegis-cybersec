@@ -59,6 +59,12 @@ interface Detail {
       };
       http: Http;
       https: Http;
+      ports?: { port: number; service: string; category: string; status: string; banner?: string; unauth?: boolean }[];
+      crawl?: {
+        pagesVisited: number;
+        endpoints: string[];
+        technologies: string[];
+      };
     };
   };
   findings: FindingRow[];
@@ -224,6 +230,31 @@ function Body({ a }: { a: Detail }) {
                 />
                 <Row k="Names on it" v={cert && (cert.names.join(", ") || "None")} />
                 <Row k="Server" v={(o.https.headers ?? o.http.headers)?.server?.join(", ")} />
+                <Row
+                  k="Open ports"
+                  v={
+                    o.ports &&
+                    (() => {
+                      const openPorts = o.ports.filter((p) => p.status === "open");
+                      return openPorts.length > 0
+                        ? openPorts
+                            .map(
+                              (p) =>
+                                `${p.port}/${p.service}${p.banner ? ` (${p.banner})` : ""}${p.unauth ? " [unauth]" : ""}`,
+                            )
+                            .join(", ")
+                        : "None beyond 80/443";
+                    })()
+                  }
+                />
+                <Row
+                  k="App crawl"
+                  v={
+                    o.crawl &&
+                    `${o.crawl.pagesVisited} ${o.crawl.pagesVisited === 1 ? "page" : "pages"} checked, ${o.crawl.endpoints.length} ${o.crawl.endpoints.length === 1 ? "endpoint" : "endpoints"}${o.crawl.technologies.length ? ` · ${o.crawl.technologies.join(", ")}` : ""}`
+                  }
+                  mono={false}
+                />
               </dl>
             </Panel>
           )}

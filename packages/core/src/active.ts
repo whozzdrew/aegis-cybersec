@@ -245,6 +245,70 @@ export function activeRules(): Rule[] {
       fix: "If the API is not public, require authentication for the schema and the endpoints.",
       references: [cwe(200, "Information exposure")],
     }),
+    exposure({
+      id: "active.pprof",
+      name: "Go debug profiling endpoint exposed",
+      check: "No Go pprof debug endpoint is reachable",
+      paths: [["pprof", "/debug/pprof/"]],
+      signal: "goPprof",
+      severity: "high",
+      title: "Go debug/pprof profiling endpoint is publicly reachable",
+      rationale:
+        "Publicly accessible /debug/pprof/ exposes goroutine stack traces, memory profiles, command-line arguments, and can be abused to trigger CPU/memory exhaustion. High.",
+      fix: "Bind Go's pprof/expvar handlers to localhost or an internal admin port rather than the default public HTTP mux.",
+      references: [cwe(215, "Insertion of sensitive information into debugging code")],
+    }),
+    exposure({
+      id: "active.expvar",
+      name: "Go expvar debug variables exposed",
+      check: "No /debug/vars endpoint is reachable",
+      paths: [["expvar", "/debug/vars"]],
+      signal: "goExpvar",
+      severity: "medium",
+      title: "Go /debug/vars endpoint is publicly reachable",
+      rationale: "Go's expvar handler discloses process command-line arguments and runtime memory statistics. Medium.",
+      fix: "Restrict /debug/vars to localhost or internal monitoring networks.",
+      references: [cwe(215, "Insertion of sensitive information into debugging code")],
+    }),
+    exposure({
+      id: "active.metrics",
+      name: "Prometheus metrics endpoint exposed",
+      check: "No Prometheus /metrics endpoint is publicly reachable",
+      paths: [["metrics", "/metrics"]],
+      signal: "prometheusMetrics",
+      severity: "medium",
+      title: "Prometheus /metrics endpoint is publicly reachable",
+      rationale:
+        "Unauthenticated /metrics endpoints leak internal service topology, software versions, route names, and operational telemetry. Medium.",
+      fix: "Restrict /metrics to your monitoring network or require authentication.",
+      references: [cwe(200, "Information exposure")],
+    }),
+    exposure({
+      id: "active.docker-compose",
+      name: "docker-compose.yml exposed",
+      check: "No docker-compose.yml file is reachable",
+      paths: [["docker-compose", "/docker-compose.yml"]],
+      signal: "dockerCompose",
+      severity: "high",
+      title: "A docker-compose.yml file is publicly reachable",
+      rationale:
+        "docker-compose.yml often contains database credentials, internal service names, environment variables, and container topology. High.",
+      fix: "Remove docker-compose.yml from the web root and rotate any credentials it contained.",
+      references: [cwe(538, "File and directory information exposure")],
+    }),
+    exposure({
+      id: "active.graphql",
+      name: "GraphQL interactive playground exposed",
+      check: "No public GraphQL IDE/playground is exposed",
+      paths: [["graphql", "/graphql"]],
+      signal: "graphqlPlayground",
+      severity: "low",
+      title: "An interactive GraphQL playground is publicly reachable",
+      rationale:
+        "Public GraphiQL or GraphQL Playground interfaces typically indicate introspection is enabled and make schema enumeration trivial. Low.",
+      fix: "Disable GraphiQL/Playground and schema introspection in production unless the GraphQL API is intentionally public.",
+      references: [cwe(200, "Information exposure")],
+    }),
     {
       id: "active.ds-store",
       category: "Exposure",
@@ -309,9 +373,19 @@ export function activeRules(): Rule[] {
       ],
       reproduce: (h) => `curl -sSI https://${h}/ | grep -iE "server|x-powered-by"`,
       evaluate: (c) => {
-        const banners = [c.result.https, c.result.http]
-          .flatMap((r) => [r.headers?.server ?? [], r.headers?.["x-powered-by"] ?? []])
+        const headerBanners = [c.result.https, c.result.http]
+          .flatMap((r) => [
+            r.headers?.server ?? [],
+            r.headers?.["x-powered-by"] ?? [],
+            r.headers?.["x-aspnet-version"] ?? [],
+            r.headers?.["x-generator"] ?? [],
+          ])
           .flat();
+        const portBanners = (c.result.ports ?? [])
+          .filter((p) => p.status === "open" && p.banner)
+          .map((p) => p.banner as string);
+        const techBanners = c.result.crawl?.technologies ?? [];
+        const banners = [...headerBanners, ...portBanners, ...techBanners];
         if (banners.length === 0) return unknown("No software version was disclosed.");
         const m = matchKnownVulns(banners);
         if (m.length === 0) return pass("No disclosed version matches the known-vulnerability set.");

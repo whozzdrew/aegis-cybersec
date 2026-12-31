@@ -10,7 +10,7 @@ export interface GrantClaims {
   root: string;
   sub: boolean;
   exclude: string[];
-  ops: ("verify" | "resolve" | "probe" | "inspect")[];
+  ops: ("verify" | "resolve" | "probe" | "inspect" | "ports" | "crawl")[];
   rps: number;
   budget: number;
   iat: number;

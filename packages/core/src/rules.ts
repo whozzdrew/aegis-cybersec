@@ -1,5 +1,7 @@
 import { getDomain } from "tldts";
 import { activeRules } from "./active";
+import { dastRules } from "./dast";
+import { portRules } from "./ports";
 import type { HttpResult, ProbeResult, Severity } from "./types";
 
 export interface Evidence {
@@ -655,7 +657,7 @@ export const RULES: Rule[] = [
   },
 ];
 
-RULES.push(...activeRules());
+RULES.push(...activeRules(), ...portRules(), ...dastRules());
 
 export const RULE_BY_ID = new Map(RULES.map((r) => [r.id, r]));
 export const evaluateAll = (c: Context) =>

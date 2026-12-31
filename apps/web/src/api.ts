@@ -41,7 +41,7 @@ export interface Org {
   role: Role;
 }
 export interface Me {
-  user: { id: string; email: string; name: string };
+  user: { id: string; email: string; name: string; mfaEnabled?: boolean };
   organizations: Org[];
 }
 

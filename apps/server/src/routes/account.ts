@@ -1,7 +1,19 @@
+import nodemailer from "nodemailer";
 import { z } from "zod";
 import { audit } from "../audit";
 import type { App } from "../context";
-import { checkPassword, hashPassword, randomToken, sha256 } from "../crypto";
+import {
+  checkPassword,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashPassword,
+  open,
+  randomToken,
+  seal,
+  sha256,
+  totpUri,
+  verifyTotp,
+} from "../crypto";
 import type { Sql } from "../db";
 import { type Ctx, HttpError, notFound, ROLES, type Router, SESSION_COOKIE } from "../http";
 
@@ -92,18 +104,47 @@ export function accountRoutes(r: Router, app: App) {
 
   // Checked for unknown emails too, so response time does not reveal who has an account.
   const decoy = hashPassword(randomToken());
+
+  async function verifyMfaOrRecovery(sql: Sql, userId: string, secretEnc: string, hashes: string[], code: string) {
+    const secret = open<string>(config.AEGIS_SECRET_KEY, secretEnc, userId);
+    if (verifyTotp(secret, code)) return true;
+    const normalized = code.trim().toUpperCase();
+    const h = sha256(normalized);
+    if (hashes.includes(h)) {
+      const remaining = hashes.filter((x) => x !== h);
+      await sql.run("update users set totp_recovery_hashes = $2 where id = $1", [userId, remaining]);
+      return true;
+    }
+    return false;
+  }
+
   r.add("POST", "/auth/login", {
     auth: "public",
     tag: "Account",
     summary: "Sign in",
     limit: strict,
-    body: z.object({ email, password: z.string().max(200) }),
+    body: z.object({
+      email,
+      password: z.string().max(200),
+      totpCode: z.string().trim().max(32).optional(),
+    }),
     handler: async (c) => {
-      const u = await db.one("select id, password_hash from users where email = $1", [c.body.email]);
+      const u = await db.one(
+        "select id, password_hash, totp_enabled, totp_secret_enc, totp_recovery_hashes from users where email = $1",
+        [c.body.email],
+      );
       const ok = await guarded(c.body.email, async () =>
         checkPassword(c.body.password, u?.passwordHash ?? (await decoy)),
       );
       if (!u || !ok) throw new HttpError(401, "bad_credentials", "The email or password is incorrect.");
+      if (u.totpEnabled && u.totpSecretEnc) {
+        if (!c.body.totpCode) return { ok: false, mfaRequired: true };
+        const mfaOk = await db.tx((sql) =>
+          verifyMfaOrRecovery(sql, u.id, u.totpSecretEnc, u.totpRecoveryHashes ?? [], c.body.totpCode ?? ""),
+        );
+        if (!mfaOk)
+          throw new HttpError(401, "invalid_mfa", "The authentication code is invalid or has already been used.");
+      }
       await signIn(db, c, u.id);
       return { ok: true };
     },
@@ -123,13 +164,179 @@ export function accountRoutes(r: Router, app: App) {
     auth: "user",
     tag: "Account",
     summary: "The signed-in person and their organizations",
-    handler: async (c) => ({
-      user: c.user,
-      organizations: await db.all(
-        "select o.id, o.name, o.paused, m.role from memberships m join organizations o on o.id = m.org_id where m.user_id = $1 order by o.name",
-        [c.user?.id],
-      ),
-    }),
+    handler: async (c) => {
+      const row = await db.one<{ totpEnabled: boolean }>("select totp_enabled from users where id = $1", [c.user?.id]);
+      return {
+        user: c.user ? { ...c.user, mfaEnabled: !!row?.totpEnabled } : null,
+        organizations: await db.all(
+          "select o.id, o.name, o.paused, m.role from memberships m join organizations o on o.id = m.org_id where m.user_id = $1 order by o.name",
+          [c.user?.id],
+        ),
+      };
+    },
+  });
+
+  r.add("POST", "/auth/mfa/setup", {
+    auth: "user",
+    tag: "Account",
+    summary: "Begin TOTP multi-factor authentication setup",
+    handler: async (c) => {
+      const userId = c.user!.id;
+      const secret = generateTotpSecret();
+      const enc = seal(config.AEGIS_SECRET_KEY, secret, userId);
+      await db.run("update users set totp_secret_enc = $2, totp_enabled = false where id = $1", [userId, enc]);
+      return { secret, otpauthUrl: totpUri(secret, c.user!.email) };
+    },
+  });
+
+  r.add("POST", "/auth/mfa/enable", {
+    auth: "user",
+    tag: "Account",
+    summary: "Verify a TOTP code to enable MFA and generate recovery codes",
+    limit: strict,
+    body: z.object({ code: z.string().trim().min(6).max(16) }),
+    handler: async (c) => {
+      const userId = c.user!.id;
+      const u = await db.one("select totp_secret_enc from users where id = $1", [userId]);
+      if (!u?.totpSecretEnc)
+        throw new HttpError(400, "mfa_not_started", "Start MFA setup first before verifying a code.");
+      const secret = open<string>(config.AEGIS_SECRET_KEY, u.totpSecretEnc, userId);
+      if (!verifyTotp(secret, c.body.code))
+        throw new HttpError(401, "invalid_mfa", "That 6-digit code did not match. Check your authenticator clock.");
+      const { codes, hashes } = generateRecoveryCodes(8);
+      await db.run("update users set totp_enabled = true, totp_recovery_hashes = $2 where id = $1", [userId, hashes]);
+      return { ok: true, recoveryCodes: codes };
+    },
+  });
+
+  r.add("POST", "/auth/mfa/disable", {
+    auth: "user",
+    tag: "Account",
+    summary: "Disable TOTP multi-factor authentication",
+    limit: strict,
+    body: z.object({ password: z.string().max(200), code: z.string().trim().min(6).max(32) }),
+    handler: async (c) => {
+      const userId = c.user!.id;
+      const u = await db.one(
+        "select password_hash, totp_enabled, totp_secret_enc, totp_recovery_hashes from users where id = $1",
+        [userId],
+      );
+      if (!u || !(await checkPassword(c.body.password, u.passwordHash)))
+        throw new HttpError(401, "bad_credentials", "The password is incorrect.");
+      if (!u.totpEnabled || !u.totpSecretEnc) return { ok: true };
+      const mfaOk = await db.tx((sql) =>
+        verifyMfaOrRecovery(sql, userId, u.totpSecretEnc, u.totpRecoveryHashes ?? [], c.body.code),
+      );
+      if (!mfaOk) throw new HttpError(401, "invalid_mfa", "The authentication code is invalid.");
+      await db.run(
+        "update users set totp_enabled = false, totp_secret_enc = null, totp_recovery_hashes = '{}' where id = $1",
+        [userId],
+      );
+      return { ok: true };
+    },
+  });
+
+  r.add("POST", "/auth/password", {
+    auth: "user",
+    tag: "Account",
+    summary: "Change your password and sign out other sessions",
+    limit: strict,
+    body: z.object({ currentPassword: z.string().max(200), newPassword: password }),
+    handler: async (c) => {
+      const userId = c.user!.id;
+      const u = await db.one("select password_hash from users where id = $1", [userId]);
+      if (!u || !(await checkPassword(c.body.currentPassword, u.passwordHash)))
+        throw new HttpError(401, "bad_credentials", "The current password is incorrect.");
+      const nextHash = await hashPassword(c.body.newPassword);
+      const currentSession = sha256(c.req.cookies[SESSION_COOKIE] ?? "");
+      await db.tx(async (sql) => {
+        await sql.run("update users set password_hash = $2 where id = $1", [userId, nextHash]);
+        await sql.run("delete from sessions where user_id = $1 and token_hash <> $2", [userId, currentSession]);
+      });
+      return { ok: true };
+    },
+  });
+
+  r.add("POST", "/auth/reset-request", {
+    auth: "public",
+    tag: "Account",
+    summary: "Request a password reset link by email",
+    limit: strict,
+    body: z.object({ email }),
+    handler: async (c) => {
+      if (!config.SMTP_URL) return { ok: true };
+      const u = await db.one("select id, email, name from users where email = $1", [c.body.email]);
+      if (!u) return { ok: true };
+      const token = randomToken();
+      await db.run(
+        "insert into password_resets (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')",
+        [u.id, sha256(token)],
+      );
+      const link = `${config.AEGIS_PUBLIC_URL}/reset-password/${token}`;
+      try {
+        const transport = nodemailer.createTransport(config.SMTP_URL);
+        await transport.sendMail({
+          from: config.SMTP_FROM,
+          to: u.email,
+          subject: "Aegis password reset",
+          text: `Use this link within 1 hour to reset your Aegis password:\n\n${link}\n\nIf you did not request this, you can ignore this message.`,
+        });
+      } catch (e) {
+        c.req.log.error(e, "failed to send password reset email");
+      }
+      return { ok: true };
+    },
+  });
+
+  r.add("POST", "/auth/reset", {
+    auth: "public",
+    tag: "Account",
+    summary: "Complete a password reset using a single-use token",
+    limit: strict,
+    body: z.object({ token: z.string().min(20).max(100), password }),
+    handler: async (c) => {
+      const hash = await hashPassword(c.body.password);
+      await db.tx(async (sql) => {
+        const row = await sql.one(
+          "select id, user_id from password_resets where token_hash = $1 and used_at is null and expires_at > now() for update",
+          [sha256(c.body.token)],
+        );
+        if (!row) throw new HttpError(400, "invalid_token", "This password reset link is invalid or has expired.");
+        await sql.run("update password_resets set used_at = now() where id = $1", [row.id]);
+        await sql.run("update users set password_hash = $2 where id = $1", [row.userId, hash]);
+        await sql.run("delete from sessions where user_id = $1", [row.userId]);
+      });
+      return { ok: true };
+    },
+  });
+
+  r.add("GET", "/auth/sessions", {
+    auth: "user",
+    tag: "Account",
+    summary: "List active browser sessions for the current user",
+    handler: async (c) => {
+      const cur = sha256(c.req.cookies[SESSION_COOKIE] ?? "");
+      const rows = await db.all(
+        "select token_hash, created_at, expires_at from sessions where user_id = $1 and expires_at > now() order by created_at desc",
+        [c.user!.id],
+      );
+      return rows.map((s) => ({
+        current: s.tokenHash === cur,
+        createdAt: s.createdAt,
+        expiresAt: s.expiresAt,
+      }));
+    },
+  });
+
+  r.add("DELETE", "/auth/sessions", {
+    auth: "user",
+    tag: "Account",
+    summary: "Revoke all other browser sessions for the current user",
+    handler: async (c) => {
+      const cur = sha256(c.req.cookies[SESSION_COOKIE] ?? "");
+      const revoked = await db.run("delete from sessions where user_id = $1 and token_hash <> $2", [c.user!.id, cur]);
+      return { revoked };
+    },
   });
 
   r.add("GET", "/token", {

@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { api } from "../api";
-import { Button, Empty, Failure, Field, Load, useTitle } from "../ui";
+import { Button, Empty, Failure, Field, Load, Notice, useTitle } from "../ui";
 
 function Card({ title, sub, children }: { title: string; sub: ReactNode; children: ReactNode }) {
   useTitle(title);
@@ -37,25 +37,165 @@ function useAuthForm(path: string) {
     },
   };
 }
-const useStatus = () => useQuery<{ needsSetup: boolean }>({ queryKey: ["status"], queryFn: () => api("/status") });
+const useStatus = () =>
+  useQuery<{ needsSetup: boolean; emailConfigured: boolean }>({ queryKey: ["status"], queryFn: () => api("/status") });
 
 export function Login() {
-  const { m, submit } = useAuthForm("/auth/login");
-  if (useStatus().data?.needsSetup) return <Navigate to="/setup" replace />;
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const from = (useLocation().state as { from?: string } | null)?.from ?? "/";
+  const status = useStatus();
+  const [mfaStep, setMfaStep] = useState(false);
+  const [creds, setCreds] = useState<{ email: string; password: string } | null>(null);
+  const m = useMutation({
+    mutationFn: (body: { email: string; password: string; totpCode?: string }) =>
+      api<{ ok: boolean; mfaRequired?: boolean }>("/auth/login", { method: "POST", body }),
+    onSuccess: (res, vars) => {
+      if (res.mfaRequired) {
+        setCreds({ email: vars.email, password: vars.password });
+        setMfaStep(true);
+        return;
+      }
+      qc.clear();
+      nav(from, { replace: true });
+    },
+  });
+  if (status.data?.needsSetup) return <Navigate to="/setup" replace />;
   return (
-    <Card title="Sign in" sub="Monitor the internet-facing assets you own.">
-      <form className="stack" onSubmit={submit}>
-        <Field label="Email">
-          {(p) => <input {...p} name="email" type="email" autoComplete="username" required />}
-        </Field>
-        <Field label="Password">
-          {(p) => <input {...p} name="password" type="password" autoComplete="current-password" required />}
-        </Field>
+    <Card
+      title={mfaStep ? "Two-factor verification" : "Sign in"}
+      sub={
+        mfaStep
+          ? "Enter the 6-digit code from your authenticator app or a recovery code."
+          : "Monitor the internet-facing assets you own."
+      }
+    >
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const d = new FormData(e.currentTarget);
+          if (mfaStep && creds) {
+            m.mutate({ ...creds, totpCode: String(d.get("totpCode") ?? "") });
+          } else {
+            m.mutate({ email: String(d.get("email") ?? ""), password: String(d.get("password") ?? "") });
+          }
+        }}
+      >
+        {!mfaStep ? (
+          <>
+            <Field label="Email">
+              {(p) => <input {...p} name="email" type="email" autoComplete="username" required />}
+            </Field>
+            <Field label="Password">
+              {(p) => <input {...p} name="password" type="password" autoComplete="current-password" required />}
+            </Field>
+          </>
+        ) : (
+          <Field label="Authentication code">
+            {(p) => <input {...p} name="totpCode" autoComplete="one-time-code" required />}
+          </Field>
+        )}
         <Failure of={[m]} />
         <Button type="submit" variant="primary" busy={m.isPending}>
-          Sign in
+          {mfaStep ? "Verify" : "Sign in"}
         </Button>
+        {mfaStep ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setMfaStep(false);
+              setCreds(null);
+              m.reset();
+            }}
+          >
+            Back to sign in
+          </Button>
+        ) : (
+          status.data?.emailConfigured && (
+            <p className="note">
+              <Link to="/forgot-password">Forgot your password?</Link>
+            </p>
+          )
+        )}
       </form>
+    </Card>
+  );
+}
+
+export function ForgotPassword() {
+  const [sent, setSent] = useState(false);
+  const m = useMutation({
+    mutationFn: (email: string) => api("/auth/reset-request", { method: "POST", body: { email } }),
+    onSuccess: () => setSent(true),
+  });
+  return (
+    <Card title="Reset password" sub="We will send a single-use reset link if an account exists for that address.">
+      {sent ? (
+        <div className="stack">
+          <Notice tone="ok">
+            If that email address is registered, a reset link has been sent. It expires in 1 hour.
+          </Notice>
+          <Link to="/login">Back to sign in</Link>
+        </div>
+      ) : (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            m.mutate(String(new FormData(e.currentTarget).get("email") ?? ""));
+          }}
+        >
+          <Field label="Email">
+            {(p) => <input {...p} name="email" type="email" autoComplete="username" required />}
+          </Field>
+          <Failure of={[m]} />
+          <Button type="submit" variant="primary" busy={m.isPending}>
+            Send reset link
+          </Button>
+          <p className="note">
+            <Link to="/login">Back to sign in</Link>
+          </p>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+export function ResetPassword() {
+  const { token } = useParams();
+  const [done, setDone] = useState(false);
+  const m = useMutation({
+    mutationFn: (password: string) => api("/auth/reset", { method: "POST", body: { token, password } }),
+    onSuccess: () => setDone(true),
+  });
+  return (
+    <Card title="Choose a new password" sub="All existing sessions will be signed out.">
+      {done ? (
+        <div className="stack">
+          <Notice tone="ok">Your password has been updated. Sign in with your new password.</Notice>
+          <Link to="/login">Go to sign in</Link>
+        </div>
+      ) : (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            m.mutate(String(new FormData(e.currentTarget).get("password") ?? ""));
+          }}
+        >
+          <Field label="New password" hint="At least 12 characters.">
+            {(p) => (
+              <input {...p} name="password" type="password" autoComplete="new-password" required minLength={12} />
+            )}
+          </Field>
+          <Failure of={[m]} />
+          <Button type="submit" variant="primary" busy={m.isPending}>
+            Update password
+          </Button>
+        </form>
+      )}
     </Card>
   );
 }

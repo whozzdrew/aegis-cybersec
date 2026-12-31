@@ -43,10 +43,13 @@ const parse = (text: string) => JSON.parse(text, (_k, v) => (typeof v === "strin
 const PASSIVE_BUDGET = 5;
 /**
  * Extra per-host GETs the active inspection may make: the compiled-in allowlist
- * in spec/inspect-paths.json (currently 15), plus a little headroom. The root
- * body is reused from the passive probe, so no extra "/" fetch is counted here.
+ * in spec/inspect-paths.json, plus headroom.
  */
-const INSPECT_BUDGET = 16;
+const INSPECT_BUDGET = 26;
+/** Extra per-host TCP connects for the compiled-in non-80/443 port allowlist (18 ports + headroom). */
+const PORTS_BUDGET = 20;
+/** Extra per-host GETs for the bounded same-origin crawler (up to 16 pages + CORS pre-check). */
+const CRAWL_BUDGET = 20;
 
 /** Each grant covers one call, so its receipts are exactly that call's traffic. */
 export class Prober {
@@ -55,6 +58,10 @@ export class Prober {
     private readonly key: KeyObject,
     /** When true, scan grants also permit the "inspect" op and carry the extra budget for it. */
     private readonly activeChecks = true,
+    /** When true, scan grants also permit the "ports" op for non-80/443 TCP port checks. */
+    private readonly portScan = true,
+    /** When true, scan grants also permit the "crawl" op for bounded same-origin DAST checks. */
+    private readonly crawlEnabled = true,
   ) {}
 
   private grant(d: DomainRow, scan: string, ops: GrantClaims["ops"], budget: number) {
@@ -108,11 +115,20 @@ export class Prober {
   /** Every grant for real scanning passes through here, so an unverified domain cannot get one. */
   scanGrant(d: DomainRow, scan: string, hosts: number) {
     if (d.status !== "verified" || d.paused) throw new Error(`${d.root} is not authorized for scanning`);
-    // At most 5 connections per host for the passive probe; see docs/what-aegis-sends.md.
-    // With active checks on, the grant also permits "inspect" and raises the budget to
-    // cover the fixed allowlist of extra GETs the prober makes per host.
-    const ops: GrantClaims["ops"] = this.activeChecks ? ["resolve", "probe", "inspect"] : ["resolve", "probe"];
-    const perHost = PASSIVE_BUDGET + (this.activeChecks ? INSPECT_BUDGET : 0);
+    const ops: GrantClaims["ops"] = ["resolve", "probe"];
+    let perHost = PASSIVE_BUDGET;
+    if (this.activeChecks) {
+      ops.push("inspect");
+      perHost += INSPECT_BUDGET;
+    }
+    if (this.portScan) {
+      ops.push("ports");
+      perHost += PORTS_BUDGET;
+    }
+    if (this.crawlEnabled) {
+      ops.push("crawl");
+      perHost += CRAWL_BUDGET;
+    }
     return this.grant(d, scan, ops, hosts * perHost);
   }
 
