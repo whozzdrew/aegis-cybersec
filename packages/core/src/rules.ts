@@ -1,4 +1,5 @@
 import { getDomain } from "tldts";
+import { activeRules } from "./active";
 import type { HttpResult, ProbeResult, Severity } from "./types";
 
 export interface Evidence {
@@ -30,7 +31,7 @@ export interface Context {
 
 export interface Rule {
   id: string;
-  category: "TLS" | "HTTP" | "DNS" | "Email" | "Exposure";
+  category: "TLS" | "HTTP" | "DNS" | "Email" | "Exposure" | "Software";
   /** The problem, as the title of a finding would put it. */
   name: string;
   /** The desired state, so that "passed" and "failed" read correctly beside it. */
@@ -46,8 +47,8 @@ export interface Rule {
   evaluate: (c: Context) => Verdict;
 }
 
-const pass = (why: string): Verdict => ({ state: "pass", why });
-const unknown = (why: string): Verdict => ({ state: "unknown", why });
+export const pass = (why: string): Verdict => ({ state: "pass", why });
+export const unknown = (why: string): Verdict => ({ state: "unknown", why });
 const fail = (severity: Severity, title: string, evidence: [string, string][]): Verdict => ({
   state: "fail",
   draft: { severity, title, evidence: evidence.map(([label, value]) => ({ label, value })) },
@@ -650,6 +651,8 @@ export const RULES: Rule[] = [
     },
   },
 ];
+
+RULES.push(...activeRules());
 
 export const RULE_BY_ID = new Map(RULES.map((r) => [r.id, r]));
 export const evaluateAll = (c: Context) =>

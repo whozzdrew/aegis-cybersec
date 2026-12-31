@@ -1,0 +1,13 @@
+{
+  "comment": "Signatures for subdomain takeover. A match means the CNAME points at a provider that currently serves its 'unclaimed' page, so someone could register it and serve content from your hostname. Matching is read-only; Aegis never claims the resource. Fingerprints are matched against the page title and a bounded root-body snippet.",
+  "services": [
+    { "service": "AWS S3", "cnameSuffixes": ["amazonaws.com"], "fingerprints": ["NoSuchBucket", "The specified bucket does not exist"], "severity": "high" },
+    { "service": "GitHub Pages", "cnameSuffixes": ["github.io"], "fingerprints": ["There isn't a GitHub Pages site here", "404: Not Found"], "severity": "high" },
+    { "service": "Heroku", "cnameSuffixes": ["herokuapp.com", "herokudns.com"], "fingerprints": ["No such app", "herokucdn.com/error-pages/no-such-app.html"], "severity": "high" },
+    { "service": "Fastly", "cnameSuffixes": ["fastly.net"], "fingerprints": ["Fastly error: unknown domain"], "severity": "high" },
+    { "service": "Netlify", "cnameSuffixes": ["netlify.app", "netlify.com"], "fingerprints": ["Not Found - Request ID"], "severity": "medium" },
+    { "service": "Azure", "cnameSuffixes": ["azurewebsites.net", "cloudapp.azure.com", "trafficmanager.net"], "fingerprints": ["404 Web Site not found"], "severity": "high" },
+    { "service": "Shopify", "cnameSuffixes": ["myshopify.com"], "fingerprints": ["Sorry, this shop is currently unavailable"], "severity": "medium" },
+    { "service": "Surge.sh", "cnameSuffixes": ["surge.sh"], "fingerprints": ["project not found"], "severity": "medium" }
+  ]
+}

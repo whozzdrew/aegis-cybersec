@@ -66,6 +66,22 @@ export interface HttpResult {
   cookies?: CookieInfo[];
 }
 
+export interface PathResult {
+  /** Matches an id in spec/inspect-paths.json. */
+  id: string;
+  status: number;
+  outcome: ConnStatus;
+  /** Bounded, secret-free signals the prober extracted. Never raw secret values. */
+  signals: Record<string, string | string[] | number | boolean>;
+}
+
+/** Result of the active, non-destructive inspection: GETs to a fixed path allowlist. */
+export interface ActiveResult {
+  paths: PathResult[];
+  /** A bounded, control-character-stripped snippet of the root body, for takeover fingerprinting only. */
+  bodySnippet: string;
+}
+
 export interface ProbeResult {
   hostname: string;
   observedAt: string;
@@ -74,6 +90,8 @@ export interface ProbeResult {
   http: HttpResult;
   https: HttpResult;
   securityTxt: { status: "present" | "absent" | "unknown"; contact?: string; expires?: string } | null;
+  /** Present only when the scan ran active checks. */
+  active?: ActiveResult | null;
   receipts: Receipt[];
 }
 

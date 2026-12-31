@@ -1,0 +1,12 @@
+{
+  "comment": "A small, curated set of widely known vulnerabilities matched from version banners the host itself discloses. A banner match is never proof: software is often patched without changing its banner, and banners can be forged. These findings say 'likely, confirm the running version', and only a banner that names a version drives one. kev=true marks entries on CISA's Known Exploited Vulnerabilities list. This set is intentionally small and illustrative, not a complete CVE feed.",
+  "signatures": [
+    { "id": "CVE-2021-41773", "product": "Apache", "range": { "ge": "2.4.49", "lt": "2.4.51" }, "severity": "critical", "kev": true, "title": "Apache HTTP Server path traversal and RCE", "note": "2.4.49 and 2.4.50 allow path traversal; actively exploited." },
+    { "id": "CVE-2021-44228", "product": "Log4j", "range": { "ge": "2.0", "lt": "2.17.1" }, "severity": "critical", "kev": true, "title": "Log4Shell remote code execution", "note": "If this host runs Log4j in this range, treat as urgent." },
+    { "id": "CVE-2019-0211", "product": "Apache", "range": { "ge": "2.4.17", "lt": "2.4.39" }, "severity": "high", "kev": false, "title": "Apache HTTP Server privilege escalation" },
+    { "id": "CVE-2018-15473", "product": "OpenSSH", "range": { "lt": "7.7" }, "severity": "medium", "kev": false, "title": "OpenSSH username enumeration" },
+    { "id": "CVE-2017-5638", "product": "Apache Struts", "range": { "ge": "2.3.5", "lt": "2.3.32" }, "severity": "critical", "kev": true, "title": "Apache Struts remote code execution", "note": "The Equifax vulnerability; actively exploited." },
+    { "id": "CVE-2022-21907", "product": "Microsoft-IIS", "range": { "ge": "10.0", "lt": "10.1" }, "severity": "high", "kev": false, "title": "HTTP protocol stack remote code execution" },
+    { "id": "CVE-2015-1635", "product": "Microsoft-IIS", "range": { "ge": "7.5", "lt": "8.6" }, "severity": "high", "kev": false, "title": "HTTP.sys remote code execution" }
+  ]
+}

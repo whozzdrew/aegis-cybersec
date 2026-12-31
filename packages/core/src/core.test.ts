@@ -17,6 +17,7 @@ import {
   type ProbeResult,
   posture,
   RULES,
+  RULE_BY_ID,
   scoreFinding,
   signGrant,
   verifyChain,
@@ -79,6 +80,7 @@ function healthy(): ProbeResult {
       },
     },
     securityTxt: { status: "present", contact: "mailto:s@example.com" },
+    active: { paths: [], bodySnippet: "" },
     receipts: [],
   };
 }
@@ -149,7 +151,8 @@ describe("rules", () => {
   it("reports nothing on a healthy host", () => {
     const r = run();
     expect(r.fails).toEqual([]);
-    expect(r.unknown).toEqual([]);
+    // A host that discloses no version leaves exactly one thing unknowable: a banner-based CVE match.
+    expect(r.unknown).toEqual(["software.known-vuln"]);
   });
   it.each<[string, (r: ProbeResult) => void]>([
     [
@@ -277,7 +280,10 @@ describe("rules", () => {
   ])("%s fires alone when its condition is present", (id, mutate) => {
     expect(run(mutate).fails).toEqual([id]);
   });
-  it("has a test for every rule", () => expect(RULES).toHaveLength(20));
+  it("every rule has a unique id, and the active detectors are present", () => {
+    expect(new Set(RULES.map((r) => r.id)).size).toBe(RULES.length);
+    for (const id of ["active.env", "active.git", "active.backup", "active.actuator", "active.phpinfo", "active.ds-store", "dns.takeover", "software.known-vuln"]) expect(RULE_BY_ID.has(id), id).toBe(true);
+  });
 
   it("says unknown, never pass, when nothing could be observed", () => {
     const r = run((x) => {
@@ -292,6 +298,7 @@ describe("rules", () => {
       x.http = { status: "skipped", scheme: "http" };
       x.https = { status: "skipped", scheme: "https" };
       x.securityTxt = null;
+      x.active = null;
     });
     expect(r.fails).toEqual([]);
     // Only the name-based rule can pass without network evidence.
@@ -512,5 +519,98 @@ describe("audit chain", () => {
     const cut = build();
     cut.splice(1, 1);
     expect(verifyChain("k", "org", cut)).toMatchObject({ ok: false, brokenAt: 2 });
+  });
+});
+
+import { type ActiveResult, type ProbeResult as PR, compareVersions, fingerprint, matchKnownVulns, matchTakeover, summarize, tierOf } from "./index";
+
+describe("version fingerprinting and known-vuln matching", () => {
+  it("orders versions numerically", () => {
+    expect(compareVersions("2.4.49", "2.4.51")).toBe(-1);
+    expect(compareVersions("2.4.50", "2.4.5")).toBe(1);
+    expect(compareVersions("1.0", "1.0.0")).toBe(0);
+  });
+  it("reads product and version from banners, ignoring versionless ones", () => {
+    expect(fingerprint("Apache/2.4.49 (Unix)")).toEqual([{ product: "Apache", version: "2.4.49" }]);
+    expect(fingerprint("nginx")).toEqual([]);
+  });
+  it("matches a vulnerable range and flags KEV, and leaves patched versions alone", () => {
+    const m = matchKnownVulns(["Apache/2.4.49 (Unix)"]);
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatchObject({ id: "CVE-2021-41773", kev: true, severity: "critical" });
+    expect(matchKnownVulns(["Apache/2.4.52"])).toEqual([]);
+    expect(matchKnownVulns(["nginx/1.25.0"])).toEqual([]);
+  });
+});
+
+describe("subdomain takeover", () => {
+  it("matches only when the CNAME and the unclaimed fingerprint both line up", () => {
+    expect(matchTakeover(["myapp.s3.amazonaws.com"], "", "<Error><Code>NoSuchBucket</Code>")).toMatchObject({ service: "AWS S3" });
+    expect(matchTakeover(["myapp.s3.amazonaws.com"], "My Site", "welcome")).toBeNull(); // claimed: no fingerprint
+    expect(matchTakeover(["example.com"], "", "NoSuchBucket")).toBeNull(); // fingerprint without the provider CNAME
+  });
+});
+
+describe("triage", () => {
+  it("puts confirmed exposures and KEV in the urgent bucket, hardening in later", () => {
+    expect(tierOf("active.env", "critical")).toBe("urgent");
+    expect(tierOf("dns.takeover", "high")).toBe("urgent");
+    expect(tierOf("software.known-vuln", "critical")).toBe("urgent");
+    expect(tierOf("software.known-vuln", "high")).toBe("high");
+    expect(tierOf("http.hsts", "low")).toBe("later");
+    expect(tierOf("http.csp", "low")).toBe("later");
+  });
+  it("summarises deterministically and leads with the urgent count", () => {
+    const s = summarize([
+      { ruleId: "active.env", severity: "critical", title: "Env exposed", hostname: "a.example.com" },
+      { ruleId: "http.hsts", severity: "low", title: "No HSTS", hostname: "b.example.com" },
+    ]);
+    expect(s.counts).toEqual({ urgent: 1, high: 0, later: 1 });
+    expect(s.headline).toContain("attacker would hit first");
+    expect(summarize([]).headline).toContain("Nothing is open");
+  });
+});
+
+describe("active detectors", () => {
+  const withActive = (paths: ActiveResult["paths"], snippet = "", patch: (r: PR) => void = () => {}): PR => {
+    const r = healthy();
+    r.active = { paths, bodySnippet: snippet };
+    patch(r);
+    return r;
+  };
+  const fired = (r: PR) => evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).filter((x) => x.verdict.state === "fail").map((x) => x.rule.id);
+
+  it("finds an exposed .env and never carries the secret values", () => {
+    const r = withActive([{ id: "env", status: 200, outcome: "ok", signals: { envLooksReal: true, envKeyNames: ["AWS_SECRET_ACCESS_KEY", "DB_PASSWORD"], envCount: 9 } }]);
+    const res = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find((x) => x.rule.id === "active.env");
+    expect(res?.verdict.state).toBe("fail");
+    const ev = res?.verdict.state === "fail" ? JSON.stringify(res.verdict.draft.evidence) : "";
+    expect(ev).toContain("AWS_SECRET_ACCESS_KEY");
+    expect(ev).not.toMatch(/=|secret value|AKIA/i); // names only, never values
+  });
+  it.each<[string, ActiveResult["paths"]]>([
+    ["active.git", [{ id: "git-head", status: 200, outcome: "ok", signals: { gitRef: "ref: refs/heads/main" } }]],
+    ["active.backup", [{ id: "db-sql", status: 200, outcome: "ok", signals: { archive: true, length: 4000 } }]],
+    ["active.actuator", [{ id: "actuator-env", status: 200, outcome: "ok", signals: { actuator: true } }]],
+    ["active.phpinfo", [{ id: "phpinfo", status: 200, outcome: "ok", signals: { phpinfo: true } }]],
+    ["active.ds-store", [{ id: "ds-store", status: 200, outcome: "ok", signals: { dsStore: true } }]],
+  ])("%s fires on its signal", (id, paths) => {
+    expect(fired(withActive(paths))).toContain(id);
+  });
+  it("stays unknown, never resolving, when the scan skipped active checks", () => {
+    const r = healthy();
+    r.active = null;
+    const v = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).filter((x) => x.rule.id.startsWith("active."));
+    expect(v.length).toBeGreaterThan(0);
+    expect(v.every((x) => x.verdict.state === "unknown")).toBe(true);
+  });
+  it("flags a known-exploited version from the server banner", () => {
+    const r = withActive([], "", (x) => { x.https.headers = { ...x.https.headers, server: ["Apache/2.4.49"] }; });
+    const res = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find((x) => x.rule.id === "software.known-vuln");
+    expect(res?.verdict.state).toBe("fail");
+  });
+  it("confirms a takeover from a dangling CNAME and the provider fingerprint", () => {
+    const r = withActive([], "<Code>NoSuchBucket</Code>", (x) => { x.dns.cnameChain = ["gone.s3.amazonaws.com"]; });
+    expect(fired(r)).toContain("dns.takeover");
   });
 });

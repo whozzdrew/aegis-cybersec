@@ -5,3 +5,6 @@ export * from "./risk";
 export * from "./rules";
 export * from "./scope";
 export * from "./types";
+export * from "./cve";
+export * from "./takeover";
+export * from "./triage";
