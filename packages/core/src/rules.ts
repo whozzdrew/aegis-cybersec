@@ -63,7 +63,7 @@ const DAY = 86_400_000;
  * refusals that usually come from a rate limiter or firewall reacting to us.
  */
 const REFUSED = new Set([401, 403, 407, 408, 425, 429, 451]);
-const inconclusive = (h: HttpResult) => {
+export const inconclusive = (h: HttpResult) => {
   const code = h.statusCode ?? 0;
   return code >= 500 || REFUSED.has(code)
     ? unknown(`The server answered ${code}, which says nothing about its normal configuration.`)

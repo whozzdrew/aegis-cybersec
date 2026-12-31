@@ -910,3 +910,28 @@ describe("passive DAST and hardened HTTP rules", () => {
     ).toMatchObject({ state: "fail", draft: { severity: "low" } });
   });
 });
+
+describe("an outage never resolves a finding", () => {
+  // The central safety property: a check that could not observe the site must
+  // say "unknown". A rule that answers "pass" during a 503 would close real
+  // findings the moment a server has a bad minute.
+  const outage = (code: number): Context => {
+    const r = healthy();
+    const broken = { ...r.https, statusCode: code, headers: {} };
+    // A page that errors is a page the crawl could not read either.
+    return {
+      result: { ...r, https: broken, http: { ...r.http, statusCode: code }, crawl: null },
+      isRoot: true,
+      subdomains: true,
+      now: NOW,
+    };
+  };
+
+  for (const code of [500, 502, 503, 429, 403]) {
+    it(`reports unknown, not pass, for every header rule when the server answers ${code}`, () => {
+      for (const { rule, verdict } of evaluateAll(outage(code)))
+        if (rule.category === "HTTP" && rule.id !== "http.cleartext")
+          expect(verdict.state, `${rule.id} answered ${verdict.state} on ${code}`).not.toBe("pass");
+    });
+  }
+});

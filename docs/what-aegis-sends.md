@@ -1,6 +1,8 @@
 # What Aegis sends
 
-This page lists every network request Aegis makes, so that the owner of a system or a change board can decide whether to allow it. It is derived from the source of the prober in [`prober/internal`](../prober/internal), version 0.1.0, and applies to an unmodified installation.
+This page lists every network request Aegis makes, so that the owner of a system or a change board can decide whether to allow it. It is derived from the source of the prober in [`prober/internal`](../prober/internal), version 0.2.0, and applies to an unmodified installation.
+
+Three groups of checks beyond the basic ones are on by default and can each be switched off: path inspection (`AEGIS_ACTIVE_CHECKS`), port checks (`AEGIS_PORT_SCAN`) and the crawl (`AEGIS_CRAWL_ENABLED`). With all three off, Aegis sends only requests 1 to 5 below.
 
 ## Summary
 
@@ -48,7 +50,7 @@ HTTP requests look like this over HTTP/1.1. Over HTTPS, the server may choose HT
 ```http
 GET / HTTP/1.1
 Host: www.example.com
-User-Agent: Aegis/0.1.0 (authorized attack surface monitoring; https://github.com/aegis-asm/aegis)
+User-Agent: Aegis/0.2.0 (authorized attack surface monitoring; https://github.com/aegis-asm/aegis)
 Accept: text/html,*/*;q=0.5
 X-Aegis-Scan: 3f0c8a52-6c1e-4a7b-9d57-2b8f5f3e9a10
 Accept-Encoding: gzip

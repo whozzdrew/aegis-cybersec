@@ -1,0 +1,22 @@
+# Run the published images instead of building from source:
+#
+#   docker compose -f compose.yaml -f compose.ghcr.yaml up --detach --wait
+#
+# Pin a version by putting AEGIS_VERSION=0.2.0 in .env. The default, latest,
+# follows the newest tagged release.
+#
+# pull_policy is always on purpose: the base file refuses to pull the short
+# names it builds, and this file should never quietly run an older local
+# image that happens to carry the same name.
+services:
+  prober:
+    image: ghcr.io/whozzdrew/aegis-prober:${AEGIS_VERSION:-latest}
+    pull_policy: always
+
+  api:
+    image: ghcr.io/whozzdrew/aegis-server:${AEGIS_VERSION:-latest}
+    pull_policy: always
+
+  worker:
+    image: ghcr.io/whozzdrew/aegis-server:${AEGIS_VERSION:-latest}
+    pull_policy: always

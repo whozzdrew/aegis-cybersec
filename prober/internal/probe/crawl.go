@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	maxCrawlPages  = 15
-	maxCrawlJS     = 4
-	maxCrawlBytes  = 64 << 10
+	maxCrawlPages   = 15
+	maxCrawlJS      = 4
+	maxCrawlBytes   = 64 << 10
 	corsProbeOrigin = "https://aegis-cors-check.invalid"
 )
 

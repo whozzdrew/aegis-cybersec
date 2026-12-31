@@ -1,6 +1,6 @@
 {
   "name": "aegis",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -19,7 +19,8 @@
     "format": "biome check --write .",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
-    "test:prober": "cd prober && go vet ./... && go test -race ./..."
+    "test:prober": "cd prober && go vet ./... && go test -race ./...",
+    "scan-local": "tsx scripts/scan-local.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",

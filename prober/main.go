@@ -28,7 +28,7 @@ import (
 	"github.com/aegis-asm/aegis/prober/internal/probe"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
@@ -51,10 +51,31 @@ func main() {
 	}
 }
 
-func setup() (*server, error) {
-	key, err := base64.StdEncoding.DecodeString(os.Getenv("AEGIS_GRANT_PUBLIC_KEY"))
+// grantKey reads the verifying key from the environment, or from the file
+// named by AEGIS_GRANT_PUBLIC_KEY_FILE, which is how orchestrators mount a
+// secret. The variable wins when both are set.
+func grantKey() (ed25519.PublicKey, error) {
+	encoded := os.Getenv("AEGIS_GRANT_PUBLIC_KEY")
+	if encoded == "" {
+		if f := os.Getenv("AEGIS_GRANT_PUBLIC_KEY_FILE"); f != "" {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
+			encoded = strings.TrimSpace(string(b))
+		}
+	}
+	key, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(key) != ed25519.PublicKeySize {
-		return nil, errors.New("AEGIS_GRANT_PUBLIC_KEY must be a base64 Ed25519 public key (run `pnpm keygen`)")
+		return nil, errors.New("AEGIS_GRANT_PUBLIC_KEY (or AEGIS_GRANT_PUBLIC_KEY_FILE) must be a base64 Ed25519 public key (run `pnpm keygen`)")
+	}
+	return key, nil
+}
+
+func setup() (*server, error) {
+	key, err := grantKey()
+	if err != nil {
+		return nil, err
 	}
 	guard, err := netguard.New(os.Getenv("PROBER_ALLOW_CIDRS"))
 	if err != nil {

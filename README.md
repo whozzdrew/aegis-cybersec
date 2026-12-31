@@ -1,10 +1,18 @@
 # Aegis
 
-Aegis watches the parts of your infrastructure that the internet can see. It finds the hosts under the domains you own, checks their DNS, certificates and web configuration, and tells you what is wrong and what has changed since last time.
+**An open-source, self-hosted alternative to UpGuard, Bitsight and Shodan Monitor** — attack surface monitoring built around an isolated Go prober that acts only on a short-lived, Ed25519-signed grant naming one domain you have proven is yours.
 
-It scans only domains whose ownership has been proven, and it keeps a receipt of what it sent.
+Aegis finds the hosts under your domains and checks their DNS, certificates, web configuration, exposed files, open ports and disclosed software versions. Then it tells you what an attacker would reach first, and keeps a receipt of every request it sent.
 
-![Overview page with the posture score, open findings and recent changes](docs/images/overview.png)
+![A scan finding a leaked .env file with live payment keys, an unauthenticated Redis, and software with a CVE that CISA lists as actively exploited](docs/aegis-demo.gif)
+
+Everything above is the built-in lab: a made-up domain served from your own machine. One command gives you the same thing to click around in, with no account to create and nothing of yours involved:
+
+```sh
+docker compose -f compose.demo.yaml up
+```
+
+Then open http://localhost:8080 and sign in as `demo@aegis-lab.test` / `demo-password-1234`. Or, if you have the repository and no Docker, `pnpm scan-local` scans the same lab and prints what it found.
 
 ## What is different about it
 
@@ -24,18 +32,20 @@ Aegis is non-destructive by design: it sends no exploit payloads, performs no au
 
 ## Quick start with Docker
 
-You need Docker with Compose, and a domain where you can add a DNS record or a file.
+You need Docker with Compose, and a domain where you can add a DNS record or a file. Nothing else: the images are published for `linux/amd64` and `linux/arm64`, so there is no Go or Node toolchain to install and nothing to compile.
 
 ```sh
-https://github.com/whozzdrew/aegis-cybersec && cd aegis-cybersec
+git clone https://github.com/whozzdrew/aegis-cybersec && cd aegis-cybersec
 cp .env.example .env && chmod 600 .env
-docker compose build
-docker compose run --rm --no-deps -T api node dist/keygen.js >> .env
-docker compose run --rm --no-deps -T api node -p "'POSTGRES_PASSWORD=' + crypto.randomBytes(24).toString('hex')" >> .env
-docker compose up -d
+docker compose -f compose.yaml -f compose.ghcr.yaml pull
+docker compose -f compose.yaml -f compose.ghcr.yaml run --rm --no-deps -T api node dist/keygen.js >> .env
+docker compose -f compose.yaml -f compose.ghcr.yaml run --rm --no-deps -T api node -p "'POSTGRES_PASSWORD=' + crypto.randomBytes(24).toString('hex')" >> .env
+docker compose -f compose.yaml -f compose.ghcr.yaml up -d
 ```
 
-The two `run` commands generate the signing keys and the database password, so nothing but Docker is needed. Run them once, and only after the build has finished.
+The two `run` commands generate the signing keys and the database password, so nothing but Docker is needed. Run them once, after the images are pulled.
+
+The images are [`aegis-server`](https://github.com/whozzdrew/aegis-cybersec/pkgs/container/aegis-server) and [`aegis-prober`](https://github.com/whozzdrew/aegis-cybersec/pkgs/container/aegis-prober) under `ghcr.io/whozzdrew`. `latest` follows the newest release; set `AEGIS_VERSION` in `.env` to pin one. To build from source instead, drop `-f compose.yaml -f compose.ghcr.yaml` from every command above and run `docker compose build` first.
 
 Open http://localhost:8080 and create the first account. Do this before you make the server reachable by others, because the first visitor becomes the owner. Then:
 

@@ -18,21 +18,45 @@ import {
 const at = (l: string) => `${l}.${ROOT}`;
 
 const EXPECTED: Record<string, { source: string; findings: string[] }> = {
-  [ROOT]: { source: "root", findings: ["dns.caa", "email.dmarc"] },
+  [ROOT]: { source: "root", findings: ["dns.caa", "email.dmarc", "http.security_headers"] },
   [at("www")]: { source: "certificate_transparency", findings: [] },
   [at("api")]: { source: "certificate_transparency", findings: ["tls.expiry"] },
-  [at("shop")]: { source: "certificate_transparency", findings: ["http.cleartext", "http.cookies", "http.csp"] },
+  [at("shop")]: {
+    source: "certificate_transparency",
+    findings: ["http.cleartext", "http.cookies", "http.csp", "http.security_headers"],
+  },
   [at("staging")]: {
     source: "certificate_transparency",
-    findings: ["exposure.nonprod", "http.csp", "http.framing", "http.hsts", "http.listing", "http.nosniff"],
+    findings: [
+      "exposure.nonprod",
+      "http.csp",
+      "http.framing",
+      "http.hsts",
+      "http.listing",
+      "http.nosniff",
+      "http.security_headers",
+    ],
   },
   [at("legacy")]: {
     source: "certificate_transparency",
-    findings: ["http.csp", "http.disclosure", "http.framing", "http.hsts", "http.nosniff", "tls.expiry", "tls.legacy"],
+    findings: [
+      "http.csp",
+      "http.disclosure",
+      "http.framing",
+      "http.hsts",
+      "http.nosniff",
+      "http.security_headers",
+      "software.known-vuln",
+      "tls.expiry",
+      "tls.legacy",
+    ],
   },
-  [at("orders-eu")]: { source: "certificate_transparency", findings: ["http.disclosure"] },
+  [at("orders-eu")]: {
+    source: "certificate_transparency",
+    findings: ["http.disclosure", "software.known-vuln"],
+  },
   [at("old-blog")]: { source: "certificate_transparency", findings: ["dns.dangling"] },
-  [at("vpn")]: { source: "common_name", findings: ["tls.untrusted"] },
+  [at("vpn")]: { source: "common_name", findings: ["http.security_headers", "tls.untrusted"] },
   [at("internal")]: { source: "common_name", findings: ["dns.private_address"] },
   [at("mail")]: { source: "common_name", findings: [] },
   [at("ns1")]: { source: "reference", findings: [] },
@@ -47,7 +71,10 @@ let first: Json;
 beforeAll(async () => {
   // This suite asserts exact passive-scan traffic and findings, so active checks
   // are off here. The active layer is covered in active.test.ts.
-  s = await startStack({ AEGIS_ACTIVE_CHECKS: "false" });
+  // The checks that reach beyond ports 80 and 443 are off here, so this file
+  // keeps asserting on exact traffic and counts for the core scan flow. The
+  // active, port and crawl layers have their own file.
+  s = await startStack({ AEGIS_ACTIVE_CHECKS: "false", AEGIS_PORT_SCAN: "false", AEGIS_CRAWL_ENABLED: "false" });
 });
 afterAll(() => s?.stop());
 
@@ -275,7 +302,9 @@ describe("from first run to monitoring", () => {
         .filter((e: Json) => e.kind === k)
         .map((e: Json) => `${e.hostname} ${e.title}`)
         .sort();
-    expect(kinds("resolved").length).toBe(3 + 1 + 1 + 7); // shop, api, the root's CAA, legacy
+    expect(kinds("resolved").length).toBe(3 + 1 + 1 + 8); // shop, api, the root's CAA, legacy
+    // legacy has 9 findings but one is software.known-vuln, which cannot run
+    // against a name that no longer resolves and so stays open as unknown.
     expect(kinds("opened")).toEqual([
       `${at("staging")} Certificate is self-signed`,
       `${at("vpn")} No Content Security Policy`,

@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Please report privately through [GitHub security advisories](https://github.com/aegis-asm/aegis/security/advisories/new), not in a public issue.
+Please report privately through [GitHub security advisories](https://github.com/whozzdrew/aegis-cybersec/security/advisories/new), not in a public issue.
 
 Include the version, what an attacker needs to begin with, and what they gain. A proof of concept against the [local lab](README.md#try-it-without-scanning-anything-real) is ideal. Please do not test against other people's installations or domains.
 

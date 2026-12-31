@@ -75,6 +75,8 @@ beforeAll(async () => {
   smtp = await smtpSink(SMTP_PORT);
   s = await startStack({
     AEGIS_ACTIVE_CHECKS: "false",
+    AEGIS_PORT_SCAN: "false",
+    AEGIS_CRAWL_ENABLED: "false",
     SMTP_URL: `smtp://127.0.0.1:${SMTP_PORT}`,
     SMTP_FROM: "Aegis <aegis@example.com>",
   });
@@ -132,10 +134,12 @@ describe("webhooks", () => {
     expect(test.event).toBe("test");
     expect(found).toMatchObject({
       event: "scan.findings",
-      title: `${ROOT}: 3 findings`,
+      title: `${ROOT}: 5 findings`,
       link: `${ORIGIN}/scans/${x.id}`,
     });
-    expect(found.lines.map((l: Json) => l.severity)).toEqual(["high", "high", "high"]);
+    // orders-eu now also discloses a version with a known vulnerability, and
+    // legacy three of them, so the digest leads with the critical one.
+    expect(found.lines.map((l: Json) => l.severity)).toEqual(["critical", "high", "high", "high", "high"]);
     await scan(c, org, domain);
     await sleep(3500);
     expect(s.lab.webhooks.length).toBe(2); // nothing new, so nothing sent
@@ -149,9 +153,9 @@ describe("reports", () => {
     expect(content).toMatchObject({
       assets: 12,
       unassessed: 0,
-      opened: 23,
+      opened: 30,
       resolved: 0,
-      severity: { high: 3 },
+      severity: { high: 4 },
       scans: { completed: 2, failed: 0 },
     });
     expect(content.expiring.map((e: Json) => e.hostname)).toEqual([`legacy.${ROOT}`, `api.${ROOT}`]);
@@ -172,7 +176,7 @@ describe("reports", () => {
   it("leaves excluded assets out", async () => {
     await c.ok("PATCH", `${org}/domains/${domain}`, { exclude: [`legacy.${ROOT}`] });
     const { content } = await c.ok("GET", `${org}/reports/${(await c.ok("POST", `${org}/reports`, { days: 7 })).id}`);
-    expect(content).toMatchObject({ assets: 11, opened: 16, severity: { high: 2 } });
+    expect(content).toMatchObject({ assets: 11, opened: 21, severity: { high: 2 } });
     expect(JSON.stringify(content)).not.toContain("legacy.");
     await c.ok("PATCH", `${org}/domains/${domain}`, { exclude: [] });
   });

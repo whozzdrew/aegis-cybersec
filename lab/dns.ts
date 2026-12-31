@@ -36,7 +36,13 @@ export function answer(zone: Zone, name: string, type: string): { answers: Answe
   return { answers, rcode: 0 };
 }
 
-export async function startDns(port: number, zone: () => Zone, mode: () => DnsMode, log: (q: DnsLog) => void) {
+export async function startDns(
+  port: number,
+  zone: () => Zone,
+  mode: () => DnsMode,
+  log: (q: DnsLog) => void,
+  host = "127.0.0.1",
+) {
   const respond = (msg: Buffer, transport: "udp" | "tcp"): Buffer | null => {
     let q: Packet;
     try {
@@ -70,7 +76,7 @@ export async function startDns(port: number, zone: () => Zone, mode: () => DnsMo
     const r = respond(m, "udp");
     if (r) udp.send(r, from.port, from.address);
   });
-  await new Promise<void>((ok, no) => udp.once("error", no).bind(port, "127.0.0.1", ok));
+  await new Promise<void>((ok, no) => udp.once("error", no).bind(port, host, ok));
 
   const open = new Set<Socket>();
   const tcp: Server = createServer((s) => {
@@ -87,7 +93,7 @@ export async function startDns(port: number, zone: () => Zone, mode: () => DnsMo
       }
     });
   });
-  await new Promise<void>((ok, no) => tcp.once("error", no).listen(port, "127.0.0.1", ok));
+  await new Promise<void>((ok, no) => tcp.once("error", no).listen(port, host, ok));
 
   return async () => {
     for (const s of open) s.destroy();

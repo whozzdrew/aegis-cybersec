@@ -5,12 +5,15 @@ import { createSecureContext, type SecureContext } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { Authority, type CertSpec } from "./certs";
 import { type DnsLog, type DnsMode, startDns } from "./dns";
-import { loggedNames, ROOT, type Site, sites, vulnLoggedNames, vulnSites, vulnZone, zone } from "./hosts";
+import { CACHE_IP, loggedNames, ROOT, type Site, sites, vulnLoggedNames, vulnSites, vulnZone, zone } from "./hosts";
+import { startFakeServices } from "./ports";
 
 export { ROOT };
 export const STATE_DIR = fileURLToPath(new URL(".state", import.meta.url));
 
 export interface LabOptions {
+  /** Bind address. Loopback by default; the demo container sets 0.0.0.0. */
+  host: string;
   dnsPort: number;
   httpPort: number;
   httpsPort: number;
@@ -18,6 +21,7 @@ export interface LabOptions {
   stateDir: string;
 }
 export const DEFAULTS: LabOptions = {
+  host: "127.0.0.1",
   dnsPort: 5354,
   httpPort: 18080,
   httpsPort: 18443,
@@ -58,6 +62,10 @@ export async function startLab(options: Partial<LabOptions> = {}) {
   const issued = new Map<string, { key: string; cert: string }>();
   const hits: Hit[] = [];
   const webhooks: Received[] = [];
+  // Started with the vulnerable hosts and stopped with them. The demo runs
+  // them in their own container instead, so it switches this off.
+  const fakePorts = process.env.LAB_FAKE_PORTS !== "off";
+  let stopFakePorts: (() => Promise<void>) | null = null;
 
   const secure = (host: string, s: Site, fresh = false) => {
     const id = JSON.stringify(s.cert);
@@ -196,12 +204,18 @@ export async function startLab(options: Partial<LabOptions> = {}) {
       if (p.cert) secure(host, next, true);
     },
     /** Add (or remove) the deliberately-vulnerable hosts. Default lab state is unchanged until armed. */
-    armVuln(on: boolean) {
+    async armVuln(on: boolean) {
       if (on) {
         for (const [n, r] of vulnZone()) records.set(n, r);
         for (const [h, s] of vulnSites()) web.set(h, s);
         ct = [...new Set([...ct, ...vulnLoggedNames()])];
+        if (fakePorts && !stopFakePorts)
+          stopFakePorts = await startFakeServices(CACHE_IP, (port, why) =>
+            console.warn(`lab: port ${port} not opened (${why})`),
+          );
       } else {
+        await stopFakePorts?.();
+        stopFakePorts = null;
         for (const n of vulnZone().keys()) records.delete(n);
         for (const h of vulnSites().keys()) web.delete(h);
         ct = ct.filter((n) => !vulnLoggedNames().includes(n));
@@ -224,7 +238,9 @@ export async function startLab(options: Partial<LabOptions> = {}) {
     setLoggedNames(names: string[]) {
       ct = names;
     },
-    reset() {
+    async reset() {
+      await stopFakePorts?.();
+      stopFakePorts = null;
       records = zone();
       web = sites();
       ct = loggedNames();
@@ -280,7 +296,7 @@ export async function startLab(options: Partial<LabOptions> = {}) {
           lab.setSite(body.host, body);
           break;
         case "POST /vuln":
-          lab.armVuln(body.on !== false);
+          await lab.armVuln(body.on !== false);
           break;
         case "POST /expose":
           lab.setFile(body.host, body.path, body.content ?? null);
@@ -289,7 +305,7 @@ export async function startLab(options: Partial<LabOptions> = {}) {
           lab.setOutage(body);
           break;
         case "POST /reset":
-          lab.reset();
+          await lab.reset();
           break;
         default:
           return json(404, HELP);
@@ -301,7 +317,7 @@ export async function startLab(options: Partial<LabOptions> = {}) {
   });
 
   const listen = (s: Server, port: number) =>
-    new Promise<void>((ok, no) => s.once("error", no).listen(port, "127.0.0.1", ok));
+    new Promise<void>((ok, no) => s.once("error", no).listen(port, o.host, ok));
   await listen(httpFront, o.httpPort);
   await listen(httpsFront, o.httpsPort);
   await listen(control, o.controlPort);
@@ -310,8 +326,10 @@ export async function startLab(options: Partial<LabOptions> = {}) {
     () => records,
     () => dnsMode,
     (q) => hits.push({ at: Date.now(), kind: "dns", ...q }),
+    o.host,
   );
   lab.stop = async () => {
+    await stopFakePorts?.();
     for (const s of open) s.destroy();
     control.closeAllConnections();
     await Promise.all([stopDns(), ...[httpFront, httpsFront, control].map((s) => new Promise((ok) => s.close(ok)))]);

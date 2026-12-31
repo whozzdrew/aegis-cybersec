@@ -41,16 +41,25 @@ const ALLOWLIST = [
   "/openapi.json",
 ];
 
-/** Exactly which active-layer findings each armed host should produce. */
+/**
+ * Exactly which active-layer findings each armed host should produce.
+ *
+ * Several hosts carry a `Server` header with a version in it, so they match
+ * the known-vulnerability signatures as well as whatever they were set up to
+ * demonstrate. That is the catalogue working, not noise: if a host here stops
+ * matching, either its header or the signature set changed.
+ */
 const EXPECTED: Record<string, string[]> = {
   [at("env-leak")]: ["active.env"],
   [at("repo")]: ["active.git"],
   [at("backups")]: ["active.backup"],
   [at("actuator")]: ["active.actuator"],
-  [at("phpinfo")]: ["active.phpinfo"],
-  [at("status")]: ["active.server-status"],
+  [at("phpinfo")]: ["active.phpinfo", "software.known-vuln"],
+  [at("status")]: ["active.server-status", "software.known-vuln"],
   [at("takeover")]: ["dns.takeover"],
   [at("outdated")]: ["software.known-vuln"],
+  [at("legacy")]: ["software.known-vuln"],
+  [at("orders-eu")]: ["software.known-vuln"],
 };
 
 let s: Stack;
@@ -64,7 +73,7 @@ beforeAll(async () => {
   s = await startStack();
   ({ owner: c, org } = await setup());
   domain = await addVerified(s, c, org);
-  s.lab.armVuln(true); // add the deliberately-vulnerable hosts
+  await s.lab.armVuln(true); // add the deliberately-vulnerable hosts
 }, 120_000);
 afterAll(() => s?.stop());
 

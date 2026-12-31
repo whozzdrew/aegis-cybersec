@@ -4,10 +4,15 @@ import type { Zone } from "./dns";
 export const ROOT = "aegis-lab.test";
 const at = (label: string) => `${label}.${ROOT}`;
 
+// Loopback by default, so the lab is reachable only from this machine. The
+// demo containers override these with addresses on their own private network,
+// because there the prober runs beside the lab rather than on it.
 /** The web servers listen here. */
-const WEB = "127.0.0.1";
+const WEB = process.env.LAB_WEB_IP || "127.0.0.1";
 /** Loopback too, but nothing listens on it, so connections are genuinely refused. */
-const CLOSED = "127.0.0.25";
+const CLOSED = process.env.LAB_CLOSED_IP || "127.0.0.25";
+/** The host with open database ports. Separate, so only it reports them. */
+export const CACHE_IP = process.env.LAB_CACHE_IP || "127.0.0.30";
 
 export interface Site {
   cert: CertSpec;
@@ -302,6 +307,7 @@ export const vulnZone = (): Zone => {
     [at("backups")]: { A: [WEB] },
     [at("status")]: { A: [WEB] },
     [at("outdated")]: { A: [WEB] },
+    [at("cache")]: { A: [CACHE_IP] },
     [at("takeover")]: { CNAME: [TAKEOVER_TARGET] },
     // The CNAME target resolves (so this is a takeover, not a plain dangling CNAME)
     // but is out of scope, so Aegis never probes it directly.
@@ -312,7 +318,7 @@ export const vulnZone = (): Zone => {
 
 /** The vulnerable hosts as they would appear in certificate transparency. */
 export const vulnLoggedNames = () =>
-  ["env-leak", "repo", "actuator", "phpinfo", "backups", "status", "outdated", "takeover"].map(at);
+  ["env-leak", "repo", "actuator", "phpinfo", "backups", "status", "outdated", "takeover", "cache"].map(at);
 
 /** crt.sh rows. Includes a retired name and one outside the domain, neither of which may become an asset. */
 export const loggedNames = () => [

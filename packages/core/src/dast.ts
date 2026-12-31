@@ -1,7 +1,7 @@
 // Passive DAST & hardened HTTP rules evaluated from bounded same-origin crawl
 // results and response headers. Strictly non-destructive: no exploit payloads.
 import type { Context, Rule, Verdict } from "./rules";
-import { pass, unknown } from "./rules";
+import { inconclusive, pass, unknown } from "./rules";
 import type { HttpResult, Severity } from "./types";
 
 const fail = (severity: Severity, title: string, evidence: [string, string][]): Verdict => ({
@@ -187,6 +187,10 @@ export function dastRules(): Rule[] {
             return pass("No web service is listening.");
           return unknown("No HTTP response was received.");
         }
+        // A server error or a refusal says nothing about the normal headers,
+        // and must never resolve a finding.
+        const inc = inconclusive(h);
+        if (inc) return inc;
         const csp = h.headers?.["content-security-policy"]?.join("; ") ?? "";
         if (!csp) return pass("Handled by the missing-CSP rule.");
         const directives = csp.split(";").map((d) => d.trim());
@@ -229,6 +233,10 @@ export function dastRules(): Rule[] {
             return pass("No web service is listening.");
           return unknown("No HTTP response was received.");
         }
+        // A server error or a refusal says nothing about the normal headers,
+        // and must never resolve a finding.
+        const inc = inconclusive(h);
+        if (inc) return inc;
         const code = h.statusCode ?? 0;
         if (code >= 300) return pass(`The root path answers ${code} and renders no page.`);
         const type = h.headers?.["content-type"]?.[0] ?? "";

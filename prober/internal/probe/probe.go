@@ -162,13 +162,13 @@ type Result struct {
 	SecurityTxt *SecurityTxt `json:"securityTxt"`
 	// Active is present only when the grant permitted OpInspect and the host was
 	// reachable; nil otherwise, which the TypeScript side reads as "not run".
-	Active   *ActiveResult `json:"active,omitempty"`
+	Active *ActiveResult `json:"active,omitempty"`
 	// Ports is present only when the grant permitted OpPorts and the host resolved
 	// to a public address; nil otherwise.
-	Ports    []PortResult  `json:"ports,omitempty"`
+	Ports []PortResult `json:"ports,omitempty"`
 	// Crawl is present only when the grant permitted OpCrawl and the host served HTTP(S).
-	Crawl    *CrawlResult  `json:"crawl,omitempty"`
-	Receipts []Receipt     `json:"receipts"`
+	Crawl    *CrawlResult `json:"crawl,omitempty"`
+	Receipts []Receipt    `json:"receipts"`
 }
 
 // Resolve performs the DNS part for one name.

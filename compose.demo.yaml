@@ -1,0 +1,192 @@
+# A complete Aegis you can click around in, with nothing to configure:
+#
+#   docker compose -f compose.demo.yaml up
+#
+# Then open http://localhost:8080 and sign in as demo@aegis-lab.test with the
+# password demo-password-1234.
+#
+# Everything it scans is make-believe. The lab serves `aegis-lab.test` from a
+# private network on this machine, the prober is allowed to reach that network
+# and nothing else, and no host on the internet is contacted. The signing keys
+# are generated the first time you run this, not shipped in this file.
+#
+# This is for looking, not for running anything real: the database lives in
+# memory and disappears on `down`, the lab needs a toolchain the production
+# images leave out, and the account above is public knowledge. For a real
+# deployment use compose.yaml, which is hardened and keeps its data.
+name: aegis-demo
+
+x-demo-environment: &demo-environment
+  AEGIS_PROBER_URL: http://prober:8090
+  AEGIS_PUBLIC_URL: http://localhost:8080
+  # The lab also stands in for the certificate transparency log.
+  AEGIS_CT_URL: http://lab:18099
+  DATABASE_URL: postgres://aegis:demo@postgres:5432/aegis
+  LOG_LEVEL: warn
+
+services:
+  # Writes one fresh key set into a shared volume: the private half for the
+  # API and worker, the public half as a file the prober reads.
+  keys:
+    build: { context: ., target: server }
+    image: aegis-demo-server
+    pull_policy: never
+    user: root
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -f /keys/env ]; then
+          node dist/keygen.js | grep -v '^#' | sed 's/^/export /' > /keys/env
+          grep AEGIS_GRANT_PUBLIC_KEY /keys/env | cut -d= -f2 > /keys/grant.pub
+          chmod 0644 /keys/env /keys/grant.pub
+        fi
+    volumes: [keys:/keys]
+    networks: [demo]
+
+  postgres:
+    image: postgres:17-bookworm
+    user: postgres
+    environment:
+      POSTGRES_USER: aegis
+      POSTGRES_DB: aegis
+      POSTGRES_PASSWORD: demo
+      # Demo data is disposable, so it never touches a disk.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    tmpfs:
+      - /var/lib/postgresql/data
+      - /tmp
+      - /var/run/postgresql:mode=1777
+    networks: [demo]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "aegis", "-d", "aegis"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # The pretend internet: DNS, web servers and a certificate authority for the
+  # made-up domain. Its own container, with a fixed address the zone points at.
+  lab:
+    build: { context: ., target: lab }
+    image: aegis-demo-lab
+    pull_policy: never
+    environment:
+      LAB_HOST: 0.0.0.0
+      LAB_WEB_IP: 10.123.45.10
+      LAB_CLOSED_IP: 10.123.45.30 # nothing listens here, so connections are refused
+      LAB_CACHE_IP: 10.123.45.20
+      LAB_FAKE_PORTS: "off" # the cache container serves those instead
+    volumes: [lab-state:/src/lab/.state]
+    networks:
+      demo: { ipv4_address: 10.123.45.10 }
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:18099/state').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  # One host with database ports open, so the port findings land on it alone
+  # instead of on every name that shares the web server's address.
+  cache:
+    image: aegis-demo-lab
+    pull_policy: never
+    command: ["pnpm", "exec", "tsx", "lab/ports-main.ts"]
+    environment:
+      LAB_HOST: 0.0.0.0
+    depends_on:
+      lab: { condition: service_started }
+    networks:
+      demo: { ipv4_address: 10.123.45.20 }
+
+  prober:
+    build: { context: ., target: prober }
+    image: aegis-demo-prober
+    pull_policy: never
+    environment:
+      AEGIS_GRANT_PUBLIC_KEY_FILE: /keys/grant.pub
+      # The only addresses it may reach, and only because they are the lab.
+      PROBER_ALLOW_CIDRS: 10.123.45.0/24
+      PROBER_RESOLVER: 10.123.45.10:5354
+      PROBER_PORT_MAP: 80:18080,443:18443
+      PROBER_EXTRA_CA_FILE: /lab-state/ca.pem
+      PROBER_MAX_RPS: "50"
+    volumes:
+      - keys:/keys:ro
+      - lab-state:/lab-state:ro
+    depends_on:
+      keys: { condition: service_completed_successfully }
+      lab: { condition: service_healthy }
+    networks: [demo]
+
+  api:
+    image: aegis-demo-server
+    pull_policy: never
+    entrypoint: ["sh", "-c"]
+    command: [". /keys/env && exec node --enable-source-maps dist/api.js"]
+    environment: *demo-environment
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes: [keys:/keys:ro]
+    tmpfs: [/tmp]
+    depends_on:
+      postgres: { condition: service_healthy }
+      prober: { condition: service_healthy }
+    networks: [demo]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker:
+    image: aegis-demo-server
+    pull_policy: never
+    entrypoint: ["sh", "-c"]
+    command: [". /keys/env && exec node --enable-source-maps dist/worker.js"]
+    environment: *demo-environment
+    volumes: [keys:/keys:ro]
+    tmpfs: [/tmp]
+    depends_on:
+      api: { condition: service_healthy }
+    networks: [demo]
+
+  # Creates the account, proves the lab domain the same way a real one is
+  # proven, switches on the flawed hosts and runs the first scan.
+  seed:
+    image: aegis-demo-lab
+    pull_policy: never
+    command: ["pnpm", "exec", "tsx", "scripts/demo-seed.ts"]
+    environment:
+      DEMO_API_URL: http://api:8080/api/v1
+      DEMO_LAB_URL: http://lab:18099
+    depends_on:
+      api: { condition: service_healthy }
+      worker: { condition: service_started }
+      cache: { condition: service_started }
+    networks: [demo]
+    restart: "no"
+
+volumes:
+  keys:
+  lab-state:
+
+networks:
+  demo:
+    ipam:
+      config:
+        - subnet: 10.123.45.0/24
