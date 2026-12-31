@@ -36,6 +36,11 @@
     { "id": "dump-sql", "path": "/dump.sql", "signals": ["sqlDump"] },
     { "id": "wp-config-bak", "path": "/wp-config.php.bak", "signals": ["phpSource"] },
     { "id": "swagger", "path": "/swagger.json", "signals": ["apiDoc"] },
-    { "id": "openapi", "path": "/openapi.json", "signals": ["apiDoc"] }
+    { "id": "openapi", "path": "/openapi.json", "signals": ["apiDoc"] },
+    { "id": "graphql", "path": "/graphql", "signals": ["graphqlPlayground"] },
+    { "id": "metrics", "path": "/metrics", "signals": ["prometheusMetrics"] },
+    { "id": "pprof", "path": "/debug/pprof/", "signals": ["goPprof"] },
+    { "id": "expvar", "path": "/debug/vars", "signals": ["goExpvar"] },
+    { "id": "docker-compose", "path": "/docker-compose.yml", "signals": ["dockerCompose"] }
   ]
 }

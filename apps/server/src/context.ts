@@ -35,6 +35,8 @@ export async function createApp(config: Config, opts: { supervise: boolean }): P
       config.AEGIS_PROBER_URL,
       loadSigningKey(config.AEGIS_GRANT_PRIVATE_KEY),
       config.AEGIS_ACTIVE_CHECKS,
+      config.AEGIS_PORT_SCAN,
+      config.AEGIS_CRAWL_ENABLED,
     ),
     close: async () => {
       await jobs.stop({ graceful: true, timeout: 20_000 });

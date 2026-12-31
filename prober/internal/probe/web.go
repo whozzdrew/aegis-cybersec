@@ -192,6 +192,7 @@ var keep = []string{
 	"Content-Security-Policy", "Content-Security-Policy-Report-Only", "Cross-Origin-Opener-Policy",
 	"Cross-Origin-Resource-Policy", "Permissions-Policy", "Referrer-Policy", "Server",
 	"Strict-Transport-Security", "X-Aspnet-Version", "X-Content-Type-Options", "X-Frame-Options", "X-Powered-By",
+	"X-Generator", "Access-Control-Allow-Origin", "Access-Control-Allow-Credentials",
 	"Content-Type", "Www-Authenticate",
 }
 

@@ -77,10 +77,30 @@ function healthy(): ProbeResult {
         "strict-transport-security": ["max-age=31536000"],
         "content-security-policy": ["default-src 'self'; frame-ancestors 'none'"],
         "x-content-type-options": ["nosniff"],
+        "referrer-policy": ["strict-origin-when-cross-origin"],
+        "permissions-policy": ["geolocation=()"],
+        "cross-origin-opener-policy": ["same-origin"],
       },
     },
     securityTxt: { status: "present", contact: "mailto:s@example.com" },
     active: { paths: [], bodySnippet: "" },
+    ports: [
+      { port: 22, service: "ssh", category: "remote-admin", status: "refused" },
+      { port: 23, service: "telnet", category: "cleartext", status: "refused" },
+      { port: 445, service: "smb", category: "fileshare", status: "refused" },
+      { port: 2375, service: "docker", category: "container", status: "refused" },
+      { port: 5432, service: "postgresql", category: "database", status: "refused" },
+    ],
+    crawl: {
+      pagesVisited: 1,
+      endpoints: ["/"],
+      forms: [],
+      mixedContent: [],
+      corsIssues: [],
+      insecureCookies: [],
+      secretLeaks: [],
+      technologies: [],
+    },
     receipts: [],
   };
 }
@@ -225,7 +245,7 @@ describe("rules", () => {
     [
       "http.disclosure",
       (r) => {
-        r.https.headers!.server = ["nginx/1.18.0"];
+        r.https.headers!.server = ["nginx/1.27.0"];
       },
     ],
     [
@@ -309,6 +329,8 @@ describe("rules", () => {
       x.https = { status: "skipped", scheme: "https" };
       x.securityTxt = null;
       x.active = null;
+      x.ports = null;
+      x.crawl = null;
     });
     expect(r.fails).toEqual([]);
     // Only the name-based rule can pass without network evidence.
@@ -555,10 +577,19 @@ describe("version fingerprinting and known-vuln matching", () => {
   });
   it("matches a vulnerable range and flags KEV, and leaves patched versions alone", () => {
     const m = matchKnownVulns(["Apache/2.4.49 (Unix)"]);
-    expect(m).toHaveLength(1);
-    expect(m[0]).toMatchObject({ id: "CVE-2021-41773", kev: true, severity: "critical" });
-    expect(matchKnownVulns(["Apache/2.4.52"])).toEqual([]);
+    expect(m.length).toBeGreaterThanOrEqual(2);
+    expect(m).toContainEqual(expect.objectContaining({ id: "CVE-2021-41773", kev: true, severity: "critical" }));
+    expect(matchKnownVulns(["Apache/2.4.62"])).toEqual([]);
     expect(matchKnownVulns(["nginx/1.25.0"])).toEqual([]);
+    expect(matchKnownVulns(["SSH-2.0-OpenSSH_8.9p1 Ubuntu-3"])).toContainEqual(
+      expect.objectContaining({ id: "CVE-2024-6387", product: "OpenSSH" }),
+    );
+    expect(matchKnownVulns(["MySQL/10.5.8-MariaDB"])).toContainEqual(
+      expect.objectContaining({ id: "CVE-2021-27928", product: "MariaDB" }),
+    );
+    expect(matchKnownVulns(["WordPress 5.8.1"])).toContainEqual(
+      expect.objectContaining({ id: "CVE-2022-21661", product: "WordPress" }),
+    );
   });
 });
 
@@ -772,5 +803,110 @@ describe("security regression checks", () => {
     const r = healthy();
     r.tls.certificate = { ...r.tls.certificate!, key: "ECDSA", keyBits: 224 };
     expect(evalRule(r, "tls.weak_key")?.state).toBe("fail");
+  });
+});
+
+describe("port exposure rules and change tracking", () => {
+  it("flags exposed databases (critical when unauth), Docker 2375, SMB, Telnet, and RDP/SSH", () => {
+    expect(
+      run((r) => {
+        r.ports = [
+          {
+            port: 6379,
+            service: "redis",
+            category: "database",
+            status: "open",
+            banner: "Redis (no auth)",
+            unauth: true,
+          },
+        ];
+      }).of("ports.database"),
+    ).toMatchObject({ state: "fail", draft: { severity: "critical" } });
+
+    expect(
+      run((r) => {
+        r.ports = [{ port: 2375, service: "docker", category: "container", status: "open", unauth: true }];
+      }).of("ports.container"),
+    ).toMatchObject({ state: "fail", draft: { severity: "critical" } });
+
+    expect(
+      run((r) => {
+        r.ports = [{ port: 445, service: "smb", category: "fileshare", status: "open" }];
+      }).of("ports.fileshare"),
+    ).toMatchObject({ state: "fail", draft: { severity: "critical" } });
+
+    expect(
+      run((r) => {
+        r.ports = [{ port: 23, service: "telnet", category: "cleartext", status: "open" }];
+      }).of("ports.cleartext"),
+    ).toMatchObject({ state: "fail", draft: { severity: "high" } });
+
+    expect(
+      run((r) => {
+        r.ports = [{ port: 3389, service: "rdp", category: "remote-admin", status: "open" }];
+      }).of("ports.remote_admin"),
+    ).toMatchObject({ state: "fail", draft: { severity: "high" } });
+
+    expect(
+      run((r) => {
+        r.ports = [
+          { port: 22, service: "ssh", category: "remote-admin", status: "open", banner: "SSH-2.0-OpenSSH_8.9p1" },
+        ];
+      }).fails,
+    ).toEqual(expect.arrayContaining(["ports.remote_admin", "software.known-vuln"]));
+  });
+
+  it("tracks newly opened ports as an important change", () => {
+    const before = healthy();
+    const after = healthy();
+    after.ports = [...(after.ports ?? []), { port: 6379, service: "redis", category: "database", status: "open" }];
+    const changes = diff(facts(before), facts(after));
+    expect(changes).toContainEqual(expect.objectContaining({ field: "ports.open", significance: "important" }));
+  });
+});
+
+describe("passive DAST and hardened HTTP rules", () => {
+  it("flags reflected CORS with credentials, client-side secrets, insecure forms, mixed content, and weak CSP", () => {
+    expect(
+      run((r) => {
+        r.crawl!.corsIssues = [
+          { page: "/", allowOrigin: "https://aegis-cors-check.invalid", allowCredentials: true, reflected: true },
+        ];
+      }).of("dast.cors"),
+    ).toMatchObject({ state: "fail", draft: { severity: "critical" } });
+
+    expect(
+      run((r) => {
+        r.crawl!.secretLeaks = [{ page: "/app.js", kind: "AWS Access Key ID", prefix: "AKIAIOSF…" }];
+      }).of("dast.client_secrets"),
+    ).toMatchObject({ state: "fail", draft: { severity: "critical" } });
+
+    expect(
+      run((r) => {
+        r.crawl!.forms = [
+          {
+            page: "/login",
+            action: "http://example.com/auth",
+            method: "POST",
+            hasPassword: true,
+            hasCsrfToken: false,
+            cleartextAction: true,
+            crossOriginAction: false,
+          },
+        ];
+      }).of("dast.forms"),
+    ).toMatchObject({ state: "fail", draft: { severity: "high" } });
+
+    expect(
+      run((r) => {
+        r.crawl!.mixedContent = [{ page: "/", url: "http://cdn.example.com/x.js" }];
+      }).of("dast.mixed_content"),
+    ).toMatchObject({ state: "fail", draft: { severity: "medium" } });
+
+    expect(
+      run((r) => {
+        r.https.headers!["content-security-policy"] = ["default-src 'self' 'unsafe-inline'; frame-ancestors 'none'"];
+      }).of("http.csp_weak"),
+    ).toMatchObject({ state: "fail", draft: { severity: "low" } });
   });
 });

@@ -163,6 +163,11 @@ type Result struct {
 	// Active is present only when the grant permitted OpInspect and the host was
 	// reachable; nil otherwise, which the TypeScript side reads as "not run".
 	Active   *ActiveResult `json:"active,omitempty"`
+	// Ports is present only when the grant permitted OpPorts and the host resolved
+	// to a public address; nil otherwise.
+	Ports    []PortResult  `json:"ports,omitempty"`
+	// Crawl is present only when the grant permitted OpCrawl and the host served HTTP(S).
+	Crawl    *CrawlResult  `json:"crawl,omitempty"`
 	Receipts []Receipt     `json:"receipts"`
 }
 
@@ -286,6 +291,17 @@ func (s *Session) Probe(ctx context.Context, host string) (*Result, error) {
 				out.Active = s.activeInspect(ctx, host, addr, "https", httpsBody)
 			case out.HTTP.Status == "ok":
 				out.Active = s.activeInspect(ctx, host, addr, "http", httpBody)
+			}
+		}
+		if s.g.Permits(grant.OpPorts) {
+			out.Ports = s.probePorts(ctx, host, addr)
+		}
+		if s.g.Permits(grant.OpCrawl) {
+			switch {
+			case out.HTTPS.Status == "ok":
+				out.Crawl = s.crawl(ctx, host, addr, "https", httpsBody)
+			case out.HTTP.Status == "ok":
+				out.Crawl = s.crawl(ctx, host, addr, "http", httpBody)
 			}
 		}
 	}

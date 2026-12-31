@@ -25,6 +25,8 @@ const (
 	OpResolve = "resolve" // DNS lookups
 	OpProbe   = "probe"   // DNS, TLS handshake and HTTP GET
 	OpInspect = "inspect" // after a probe, GET the compiled-in path allowlist
+	OpPorts   = "ports"   // after a probe, check the compiled-in non-80/443 TCP port allowlist
+	OpCrawl   = "crawl"   // after a probe, bounded same-origin GET crawl for passive DAST signals
 )
 
 type Grant struct {

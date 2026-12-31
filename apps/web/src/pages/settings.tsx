@@ -23,6 +23,7 @@ import {
 
 const TABS: Record<string, { label: string; admin: boolean; page: () => React.ReactNode }> = {
   "": { label: "Organization", admin: false, page: Organization },
+  security: { label: "Security", admin: false, page: Security },
   members: { label: "Members", admin: false, page: Members },
   notifications: { label: "Notifications", admin: true, page: Channels },
   tokens: { label: "API tokens", admin: true, page: Tokens },
@@ -746,6 +747,211 @@ function Audit() {
               </nav>
             </>
           )}
+        </Load>
+      </Panel>
+    </div>
+  );
+}
+
+function Security() {
+  const { me } = useOrg();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [setupData, setSetupData] = useState<{ secret: string; otpauthUrl: string } | null>(null);
+  const [recovery, setRecovery] = useState<string[] | null>(null);
+
+  const sessions = useQuery<{ current: boolean; createdAt: string; expiresAt: string }[]>({
+    queryKey: ["sessions"],
+    queryFn: () => api("/auth/sessions"),
+  });
+
+  const startMfa = useMutation({
+    mutationFn: () => api<{ secret: string; otpauthUrl: string }>("/auth/mfa/setup", { method: "POST", body: {} }),
+    onSuccess: (d) => {
+      setSetupData(d);
+      setRecovery(null);
+    },
+  });
+
+  const enableMfa = useMutation({
+    mutationFn: (code: string) =>
+      api<{ ok: boolean; recoveryCodes: string[] }>("/auth/mfa/enable", { method: "POST", body: { code } }),
+    onSuccess: (d) => {
+      setSetupData(null);
+      setRecovery(d.recoveryCodes);
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      toast("Two-factor authentication enabled");
+    },
+  });
+
+  const disableMfa = useMutation({
+    mutationFn: (body: { password: string; code: string }) => api("/auth/mfa/disable", { method: "POST", body }),
+    onSuccess: () => {
+      setRecovery(null);
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      toast("Two-factor authentication disabled");
+    },
+  });
+
+  const changePassword = useMutation({
+    mutationFn: (body: { currentPassword: string; newPassword: string }) =>
+      api("/auth/password", { method: "POST", body }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+      toast("Password updated and other sessions signed out");
+    },
+  });
+
+  const revokeOthers = useMutation({
+    mutationFn: () => api<{ revoked: number }>("/auth/sessions", { method: "DELETE" }),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+      toast(r.revoked ? `Signed out ${plural(r.revoked, "other session")}` : "No other active sessions");
+    },
+  });
+
+  return (
+    <div className="stack-l narrow">
+      <Panel title="Two-factor authentication (TOTP)">
+        {me.user.mfaEnabled ? (
+          <div className="stack">
+            <Notice tone="ok">Two-factor authentication is enabled on your account.</Notice>
+            {recovery && (
+              <div className="stack reveal">
+                <p>Save these single-use recovery codes somewhere safe. They are not shown again.</p>
+                <CopyText value={recovery.join("\n")} label="recovery codes" />
+              </div>
+            )}
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = e.currentTarget;
+                const d = new FormData(f);
+                disableMfa.mutate(
+                  { password: String(d.get("password") ?? ""), code: String(d.get("code") ?? "") },
+                  { onSuccess: () => f.reset() },
+                );
+              }}
+            >
+              <div className="cols">
+                <Field label="Current password">
+                  {(p) => <input {...p} name="password" type="password" autoComplete="current-password" required />}
+                </Field>
+                <Field label="Authenticator or recovery code">
+                  {(p) => <input {...p} name="code" autoComplete="one-time-code" required />}
+                </Field>
+              </div>
+              <Failure of={[disableMfa]} />
+              <div>
+                <Button type="submit" variant="danger" busy={disableMfa.isPending}>
+                  Disable two-factor authentication
+                </Button>
+              </div>
+            </form>
+          </div>
+        ) : (
+          <div className="stack">
+            <p>
+              Protect your account with a 6-digit code from an authenticator app (1Password, Authy, Google
+              Authenticator, etc.).
+            </p>
+            {!setupData ? (
+              <div>
+                <Button variant="primary" busy={startMfa.isPending} onClick={() => startMfa.mutate()}>
+                  Set up authenticator app
+                </Button>
+              </div>
+            ) : (
+              <div className="stack reveal">
+                <p>Add this setup key or URI to your authenticator app, then enter the 6-digit code below.</p>
+                <CopyText value={setupData.secret} label="TOTP secret" />
+                <CopyText value={setupData.otpauthUrl} label="otpauth URI" />
+                <form
+                  className="inline-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    enableMfa.mutate(String(new FormData(e.currentTarget).get("code") ?? ""));
+                  }}
+                >
+                  <Field label="6-digit code">
+                    {(p) => <input {...p} name="code" autoComplete="one-time-code" required maxLength={16} />}
+                  </Field>
+                  <Button type="submit" variant="primary" busy={enableMfa.isPending}>
+                    Verify and enable
+                  </Button>
+                </form>
+              </div>
+            )}
+            <Failure of={[startMfa, enableMfa]} />
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Change password">
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = e.currentTarget;
+            const d = new FormData(f);
+            changePassword.mutate(
+              {
+                currentPassword: String(d.get("currentPassword") ?? ""),
+                newPassword: String(d.get("newPassword") ?? ""),
+              },
+              { onSuccess: () => f.reset() },
+            );
+          }}
+        >
+          <Field label="Current password">
+            {(p) => <input {...p} name="currentPassword" type="password" autoComplete="current-password" required />}
+          </Field>
+          <Field label="New password" hint="At least 12 characters. Other browser sessions will be signed out.">
+            {(p) => (
+              <input {...p} name="newPassword" type="password" autoComplete="new-password" minLength={12} required />
+            )}
+          </Field>
+          <Failure of={[changePassword]} />
+          <div>
+            <Button type="submit" busy={changePassword.isPending}>
+              Update password
+            </Button>
+          </div>
+        </form>
+      </Panel>
+
+      <Panel
+        title="Active sessions"
+        aside={
+          <Button variant="ghost" busy={revokeOthers.isPending} onClick={() => revokeOthers.mutate()}>
+            Sign out other sessions
+          </Button>
+        }
+        flush
+      >
+        <Load q={sessions} rows={2}>
+          {(list) =>
+            list.length === 0 ? (
+              <Empty title="No active sessions" />
+            ) : (
+              <ul className="list">
+                {list.map((s) => (
+                  <li key={s.createdAt}>
+                    <div className="wrap">
+                      <span className="grow">
+                        <b>{s.current ? "Current session" : "Browser session"}</b>
+                        <small>
+                          Signed in <Time at={s.createdAt} /> · Expires {date(s.expiresAt)}
+                        </small>
+                      </span>
+                      {s.current && <Tag value="active" label="Current" />}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
         </Load>
       </Panel>
     </div>

@@ -1,5 +1,5 @@
 {
-  "comment": "A small, curated set of widely known vulnerabilities matched from version banners the host itself discloses. A banner match is never proof: software is often patched without changing its banner, and banners can be forged. These findings say 'likely, confirm the running version', and only a banner that names a version drives one. kev=true marks entries on CISA's Known Exploited Vulnerabilities list. This set is intentionally small and illustrative, not a complete CVE feed.",
+  "comment": "Curated CVE and CISA KEV vulnerability signatures matched against disclosed HTTP headers, HTML generator tags, and network service banners. A banner match is never definitive proof (backported distro patches or forged banners exist), so findings always note 'based on disclosed version; confirm running build'. kev=true marks entries on CISA's Known Exploited Vulnerabilities catalog.",
   "signatures": [
     {
       "id": "CVE-2021-41773",
@@ -11,13 +11,44 @@
       "note": "2.4.49 and 2.4.50 allow path traversal; actively exploited."
     },
     {
-      "id": "CVE-2021-44228",
-      "product": "Log4j",
-      "range": { "ge": "2.0", "lt": "2.17.1" },
+      "id": "CVE-2021-42013",
+      "product": "Apache",
+      "range": { "ge": "2.4.49", "lt": "2.4.51" },
       "severity": "critical",
       "kev": true,
-      "title": "Log4Shell remote code execution",
-      "note": "If this host runs Log4j in this range, treat as urgent."
+      "title": "Apache HTTP Server incomplete path traversal fix leading to RCE"
+    },
+    {
+      "id": "CVE-2021-44790",
+      "product": "Apache",
+      "range": { "ge": "2.4.0", "lt": "2.4.52" },
+      "severity": "critical",
+      "kev": false,
+      "title": "Apache HTTP Server mod_lua buffer overflow"
+    },
+    {
+      "id": "CVE-2022-31813",
+      "product": "Apache",
+      "range": { "ge": "2.4.0", "lt": "2.4.54" },
+      "severity": "high",
+      "kev": false,
+      "title": "Apache HTTP Server mod_proxy X-Forwarded-For bypass"
+    },
+    {
+      "id": "CVE-2023-25690",
+      "product": "Apache",
+      "range": { "ge": "2.4.0", "lt": "2.4.56" },
+      "severity": "critical",
+      "kev": false,
+      "title": "Apache HTTP Server mod_proxy HTTP request smuggling"
+    },
+    {
+      "id": "CVE-2024-38476",
+      "product": "Apache",
+      "range": { "ge": "2.4.0", "lt": "2.4.60" },
+      "severity": "high",
+      "kev": false,
+      "title": "Apache HTTP Server backend response handler confusion"
     },
     {
       "id": "CVE-2019-0211",
@@ -28,21 +59,36 @@
       "title": "Apache HTTP Server privilege escalation"
     },
     {
-      "id": "CVE-2018-15473",
-      "product": "OpenSSH",
-      "range": { "lt": "7.7" },
-      "severity": "medium",
+      "id": "CVE-2021-23017",
+      "product": "nginx",
+      "range": { "ge": "0.6.18", "lt": "1.20.1" },
+      "severity": "high",
       "kev": false,
-      "title": "OpenSSH username enumeration"
+      "title": "nginx DNS resolver 1-byte memory overwrite"
     },
     {
-      "id": "CVE-2017-5638",
-      "product": "Apache Struts",
-      "range": { "ge": "2.3.5", "lt": "2.3.32" },
-      "severity": "critical",
-      "kev": true,
-      "title": "Apache Struts remote code execution",
-      "note": "The Equifax vulnerability; actively exploited."
+      "id": "CVE-2022-41741",
+      "product": "nginx",
+      "range": { "ge": "1.0.7", "lt": "1.22.1" },
+      "severity": "high",
+      "kev": false,
+      "title": "nginx ngx_http_mp4_module memory corruption"
+    },
+    {
+      "id": "CVE-2019-20372",
+      "product": "nginx",
+      "range": { "lt": "1.17.7" },
+      "severity": "medium",
+      "kev": false,
+      "title": "nginx HTTP request smuggling via error_page"
+    },
+    {
+      "id": "CVE-2017-7529",
+      "product": "nginx",
+      "range": { "ge": "0.5.6", "lt": "1.13.3" },
+      "severity": "high",
+      "kev": false,
+      "title": "nginx range filter integer overflow information disclosure"
     },
     {
       "id": "CVE-2022-21907",
@@ -59,6 +105,336 @@
       "severity": "high",
       "kev": false,
       "title": "HTTP.sys remote code execution"
+    },
+    {
+      "id": "CVE-2020-1938",
+      "product": "Tomcat",
+      "range": { "ge": "9.0.0", "lt": "9.0.31" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Apache Tomcat AJP Ghostcat file read and inclusion"
+    },
+    {
+      "id": "CVE-2024-50379",
+      "product": "Tomcat",
+      "range": { "ge": "9.0.0", "lt": "9.0.98" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Apache Tomcat TOCTOU race condition RCE on case-insensitive filesystems"
+    },
+    {
+      "id": "CVE-2025-24813",
+      "product": "Tomcat",
+      "range": { "ge": "9.0.0", "lt": "9.0.99" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Apache Tomcat partial PUT path equivalence RCE"
+    },
+    {
+      "id": "CVE-2021-28164",
+      "product": "Jetty",
+      "range": { "ge": "9.4.37", "lt": "9.4.39" },
+      "severity": "medium",
+      "kev": false,
+      "title": "Eclipse Jetty WEB-INF disclosure via ambiguous URI"
+    },
+    {
+      "id": "CVE-2023-26048",
+      "product": "Jetty",
+      "range": { "ge": "9.4.0", "lt": "9.4.51" },
+      "severity": "medium",
+      "kev": false,
+      "title": "Eclipse Jetty multipart request out-of-memory DoS"
+    },
+    {
+      "id": "CVE-2023-35945",
+      "product": "Envoy",
+      "range": { "ge": "1.0.0", "lt": "1.26.3" },
+      "severity": "high",
+      "kev": false,
+      "title": "Envoy HTTP/2 memory leak and crash"
+    },
+    {
+      "id": "CVE-2023-40225",
+      "product": "HAProxy",
+      "range": { "ge": "2.0.0", "lt": "2.8.2" },
+      "severity": "high",
+      "kev": false,
+      "title": "HAProxy empty Content-Length header request smuggling"
+    },
+    {
+      "id": "CVE-2024-4577",
+      "product": "PHP",
+      "range": { "ge": "8.1.0", "lt": "8.1.29" },
+      "severity": "critical",
+      "kev": true,
+      "title": "PHP CGI argument injection remote code execution"
+    },
+    {
+      "id": "CVE-2024-4577-82",
+      "product": "PHP",
+      "range": { "ge": "8.2.0", "lt": "8.2.20" },
+      "severity": "critical",
+      "kev": true,
+      "title": "PHP CGI argument injection remote code execution (CVE-2024-4577)"
+    },
+    {
+      "id": "CVE-2024-4577-83",
+      "product": "PHP",
+      "range": { "ge": "8.3.0", "lt": "8.3.8" },
+      "severity": "critical",
+      "kev": true,
+      "title": "PHP CGI argument injection remote code execution (CVE-2024-4577)"
+    },
+    {
+      "id": "CVE-2019-11043",
+      "product": "PHP",
+      "range": { "ge": "7.1.0", "lt": "7.3.11" },
+      "severity": "critical",
+      "kev": true,
+      "title": "PHP-FPM env_path_info underflow remote code execution"
+    },
+    {
+      "id": "CVE-2023-3824",
+      "product": "PHP",
+      "range": { "ge": "8.0.0", "lt": "8.0.30" },
+      "severity": "critical",
+      "kev": false,
+      "title": "PHP phar buffer overflow leading to RCE"
+    },
+    {
+      "id": "CVE-2014-0160",
+      "product": "OpenSSL",
+      "range": { "ge": "1.0.1", "lt": "1.0.1g" },
+      "severity": "critical",
+      "kev": true,
+      "title": "OpenSSL Heartbleed memory disclosure"
+    },
+    {
+      "id": "CVE-2022-0778",
+      "product": "OpenSSL",
+      "range": { "ge": "1.1.1", "lt": "1.1.1n" },
+      "severity": "high",
+      "kev": false,
+      "title": "OpenSSL infinite loop in BN_mod_sqrt certificate parsing"
+    },
+    {
+      "id": "CVE-2022-3602",
+      "product": "OpenSSL",
+      "range": { "ge": "3.0.0", "lt": "3.0.7" },
+      "severity": "high",
+      "kev": false,
+      "title": "OpenSSL X.509 email address 4-byte buffer overflow"
+    },
+    {
+      "id": "CVE-2025-29927",
+      "product": "Next.js",
+      "range": { "ge": "11.1.4", "lt": "14.2.25" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Next.js middleware authorization bypass via x-middleware-subrequest"
+    },
+    {
+      "id": "CVE-2024-34351",
+      "product": "Next.js",
+      "range": { "ge": "13.4.0", "lt": "14.1.1" },
+      "severity": "high",
+      "kev": false,
+      "title": "Next.js Server Actions SSRF"
+    },
+    {
+      "id": "CVE-2024-29041",
+      "product": "Express",
+      "range": { "lt": "4.19.2" },
+      "severity": "medium",
+      "kev": false,
+      "title": "Express open redirect via malformed URL in res.location"
+    },
+    {
+      "id": "CVE-2022-21661",
+      "product": "WordPress",
+      "range": { "ge": "3.7.0", "lt": "5.8.3" },
+      "severity": "high",
+      "kev": false,
+      "title": "WordPress WP_Query SQL injection"
+    },
+    {
+      "id": "CVE-2023-2745",
+      "product": "WordPress",
+      "range": { "lt": "6.2.1" },
+      "severity": "medium",
+      "kev": false,
+      "title": "WordPress directory traversal via wp_lang parameter"
+    },
+    {
+      "id": "CVE-2018-7600",
+      "product": "Drupal",
+      "range": { "ge": "7.0", "lt": "7.58" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Drupalgeddon 2 unauthenticated remote code execution"
+    },
+    {
+      "id": "CVE-2019-6340",
+      "product": "Drupal",
+      "range": { "ge": "8.5.0", "lt": "8.6.10" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Drupal RESTful Web Services remote code execution"
+    },
+    {
+      "id": "CVE-2021-44228",
+      "product": "Log4j",
+      "range": { "ge": "2.0", "lt": "2.17.1" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Log4Shell remote code execution",
+      "note": "If this host runs Log4j in this range, treat as urgent."
+    },
+    {
+      "id": "CVE-2017-5638",
+      "product": "Apache Struts",
+      "range": { "ge": "2.3.5", "lt": "2.3.32" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Apache Struts remote code execution",
+      "note": "The Equifax vulnerability; actively exploited."
+    },
+    {
+      "id": "CVE-2023-50164",
+      "product": "Apache Struts",
+      "range": { "ge": "2.0.0", "lt": "2.5.33" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Apache Struts file upload path traversal RCE"
+    },
+    {
+      "id": "CVE-2024-6387",
+      "product": "OpenSSH",
+      "range": { "ge": "8.5", "lt": "9.8" },
+      "severity": "high",
+      "kev": false,
+      "title": "OpenSSH regreSSHion signal handler race condition RCE"
+    },
+    {
+      "id": "CVE-2023-38408",
+      "product": "OpenSSH",
+      "range": { "ge": "5.5", "lt": "9.3p2" },
+      "severity": "critical",
+      "kev": false,
+      "title": "OpenSSH ssh-agent PKCS#11 remote code execution"
+    },
+    {
+      "id": "CVE-2018-15473",
+      "product": "OpenSSH",
+      "range": { "lt": "7.7" },
+      "severity": "medium",
+      "kev": false,
+      "title": "OpenSSH username enumeration"
+    },
+    {
+      "id": "CVE-2016-6662",
+      "product": "MySQL",
+      "range": { "ge": "5.5.0", "lt": "5.7.15" },
+      "severity": "critical",
+      "kev": false,
+      "title": "MySQL remote root code execution via my.cnf injection"
+    },
+    {
+      "id": "CVE-2021-27928",
+      "product": "MariaDB",
+      "range": { "ge": "10.2.0", "lt": "10.5.9" },
+      "severity": "high",
+      "kev": false,
+      "title": "MariaDB wsrep_provider OS command injection"
+    },
+    {
+      "id": "CVE-2024-10979",
+      "product": "PostgreSQL",
+      "range": { "ge": "12.0", "lt": "17.1" },
+      "severity": "high",
+      "kev": false,
+      "title": "PostgreSQL PL/Perl environment variable manipulation"
+    },
+    {
+      "id": "CVE-2022-0543",
+      "product": "Redis",
+      "range": { "ge": "5.0.0", "lt": "6.2.7" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Redis Lua sandbox escape remote code execution"
+    },
+    {
+      "id": "CVE-2021-22145",
+      "product": "Elasticsearch",
+      "range": { "ge": "7.10.0", "lt": "7.13.4" },
+      "severity": "medium",
+      "kev": false,
+      "title": "Elasticsearch memory disclosure in error responses"
+    },
+    {
+      "id": "CVE-2015-1427",
+      "product": "Elasticsearch",
+      "range": { "ge": "1.3.0", "lt": "1.4.3" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Elasticsearch Groovy scripting sandbox escape RCE"
+    },
+    {
+      "id": "CVE-2018-1000115",
+      "product": "Memcached",
+      "range": { "lt": "1.5.6" },
+      "severity": "high",
+      "kev": false,
+      "title": "Memcached UDP amplification denial of service"
+    },
+    {
+      "id": "CVE-2019-10149",
+      "product": "Exim",
+      "range": { "ge": "4.87", "lt": "4.92" },
+      "severity": "critical",
+      "kev": true,
+      "title": "Exim Return of the WIZard remote command execution"
+    },
+    {
+      "id": "CVE-2023-42115",
+      "product": "Exim",
+      "range": { "lt": "4.96.1" },
+      "severity": "critical",
+      "kev": false,
+      "title": "Exim AUTH out-of-bounds write remote code execution"
+    },
+    {
+      "id": "CVE-2023-51764",
+      "product": "Postfix",
+      "range": { "lt": "3.8.4" },
+      "severity": "medium",
+      "kev": false,
+      "title": "Postfix SMTP smuggling"
+    },
+    {
+      "id": "CVE-2011-2523",
+      "product": "vsftpd",
+      "range": { "ge": "2.3.4", "lt": "2.3.5" },
+      "severity": "critical",
+      "kev": false,
+      "title": "vsftpd 2.3.4 backdoor command execution"
+    },
+    {
+      "id": "CVE-2019-12815",
+      "product": "ProFTPD",
+      "range": { "lt": "1.3.6" },
+      "severity": "critical",
+      "kev": false,
+      "title": "ProFTPD mod_copy arbitrary file copy without authentication"
+    },
+    {
+      "id": "CVE-2019-5736",
+      "product": "Docker",
+      "range": { "lt": "18.09.2" },
+      "severity": "high",
+      "kev": false,
+      "title": "Docker runc container breakout"
     }
   ]
 }

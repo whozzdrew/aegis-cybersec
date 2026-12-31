@@ -200,6 +200,35 @@ func extractSignals(id string, body []byte, resp *http.Response, sig map[string]
 		if json.Valid(body) && (strings.Contains(text, `"swagger"`) || strings.Contains(text, `"openapi"`) || strings.Contains(text, `"paths"`)) {
 			sig["apiDoc"] = true
 		}
+
+	case "graphql":
+		text := strings.ToLower(string(body))
+		if strings.Contains(text, "graphiql") || strings.Contains(text, "graphql playground") || strings.Contains(text, "apollo sandbox") {
+			sig["graphqlPlayground"] = true
+		}
+
+	case "metrics":
+		text := string(body)
+		if strings.Contains(text, "# HELP ") && strings.Contains(text, "# TYPE ") {
+			sig["prometheusMetrics"] = true
+		}
+
+	case "pprof":
+		if strings.Contains(string(body), "Types of profiles available:") {
+			sig["goPprof"] = true
+		}
+
+	case "expvar":
+		text := string(body)
+		if json.Valid(body) && (strings.Contains(text, `"cmdline"`) || strings.Contains(text, `"memstats"`)) {
+			sig["goExpvar"] = true
+		}
+
+	case "docker-compose":
+		text := string(body)
+		if strings.Contains(text, "services:") && (strings.Contains(text, "image:") || strings.Contains(text, "build:")) {
+			sig["dockerCompose"] = true
+		}
 	}
 }
 

@@ -1,0 +1,23 @@
+{
+  "comment": "The complete, fixed allowlist of non-80/443 TCP ports the prober may check during an authorized scan when the grant includes the 'ports' op. The caller cannot add arbitrary ports: the prober compiles this list in. Every check is scope-, netguard-, rate-limit-, and budget-enforced, and recorded as a tcp receipt.",
+  "ports": [
+    { "port": 21, "service": "ftp", "category": "cleartext", "probe": "banner" },
+    { "port": 22, "service": "ssh", "category": "remote-admin", "probe": "banner" },
+    { "port": 23, "service": "telnet", "category": "cleartext", "probe": "banner" },
+    { "port": 25, "service": "smtp", "category": "mail", "probe": "banner" },
+    { "port": 445, "service": "smb", "category": "fileshare", "probe": "connect" },
+    { "port": 1433, "service": "mssql", "category": "database", "probe": "connect" },
+    { "port": 2375, "service": "docker", "category": "container", "probe": "http-version" },
+    { "port": 3306, "service": "mysql", "category": "database", "probe": "mysql" },
+    { "port": 3389, "service": "rdp", "category": "remote-admin", "probe": "connect" },
+    { "port": 5432, "service": "postgresql", "category": "database", "probe": "connect" },
+    { "port": 5900, "service": "vnc", "category": "remote-admin", "probe": "banner" },
+    { "port": 6379, "service": "redis", "category": "database", "probe": "redis" },
+    { "port": 6443, "service": "kubernetes", "category": "container", "probe": "connect" },
+    { "port": 8080, "service": "http-alt", "category": "web-alt", "probe": "connect" },
+    { "port": 8443, "service": "https-alt", "category": "web-alt", "probe": "connect" },
+    { "port": 9200, "service": "elasticsearch", "category": "database", "probe": "http-root" },
+    { "port": 11211, "service": "memcached", "category": "database", "probe": "memcached" },
+    { "port": 27017, "service": "mongodb", "category": "database", "probe": "connect" }
+  ]
+}

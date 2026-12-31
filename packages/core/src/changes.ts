@@ -43,6 +43,12 @@ export function facts(r: ProbeResult): Baseline {
   } else if (tls.status === "refused") b["tls.open"] = "no";
   web(b, "http", r.http);
   web(b, "https", r.https);
+  if (r.ports && r.ports.length > 0 && !r.ports.some((p) => p.status === "budget" || p.status === "error")) {
+    b["ports.open"] = r.ports
+      .filter((p) => p.status === "open")
+      .map((p) => `${p.port}/${p.service}`)
+      .sort();
+  }
   return b;
 }
 
@@ -122,6 +128,7 @@ export function diff(before: Baseline, after: Baseline): Change[] {
     const verb = after[f] === "" ? "removed" : before[f] === "" ? "added" : "changed";
     add(f, `${k} header ${verb}`, verb === "removed" ? "important" : "notable");
   }
+  if (changed("ports.open")) add("ports.open", "Open network ports changed", "important");
   return out;
 }
 

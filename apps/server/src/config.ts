@@ -61,6 +61,10 @@ const Env = z.object({
   // Active, non-destructive exposure/CVE/takeover checks (the prober GETs a fixed,
   // compiled-in allowlist). On by default; set false to run passive scans only.
   AEGIS_ACTIVE_CHECKS: bool("true"),
+  // Non-80/443 TCP port and banner checks against the compiled-in allowlist.
+  AEGIS_PORT_SCAN: bool("true"),
+  // Bounded same-origin GET crawl for passive DAST checks (forms, CORS, mixed content, leaks).
+  AEGIS_CRAWL_ENABLED: bool("true"),
   AEGIS_MAX_HOSTS_PER_SCAN: z.coerce.number().int().min(1).max(5000).default(500),
   AEGIS_PROOF_GRACE_HOURS: z.coerce.number().min(0).max(168).default(72),
   AEGIS_RECEIPT_RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
