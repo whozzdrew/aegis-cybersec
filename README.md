@@ -1,5 +1,3 @@
-# Aegis
-
 <img width="1280" height="640" alt="image" src="https://github.com/user-attachments/assets/346ce185-8826-4b11-ad97-90fd235b3950" />
 
 
