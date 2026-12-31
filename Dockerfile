@@ -4,7 +4,7 @@
 
 # Builds run on the machine doing the building and cross-compile to the
 # target, so an arm64 image costs no emulation.
-FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS prober-build
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS prober-build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY prober/ ./
