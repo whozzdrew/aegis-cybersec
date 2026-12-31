@@ -27,7 +27,7 @@ Aegis is not a vulnerability scanner. It sends no exploit payloads, does not loo
 You need Docker with Compose, and a domain where you can add a DNS record or a file.
 
 ```sh
-git clone https://github.com/aegis-asm/aegis && cd aegis
+https://github.com/whozzdrew/aegis-cybersec && cd aegis-cybersec
 cp .env.example .env && chmod 600 .env
 docker compose build
 docker compose run --rm --no-deps -T api node dist/keygen.js >> .env
