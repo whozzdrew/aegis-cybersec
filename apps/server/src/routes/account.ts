@@ -255,9 +255,9 @@ export function accountRoutes(r: Router, app: App) {
       }),
   });
 
-  const findInvite = (sql: Sql, token: string) =>
+  const findInvite = (sql: Sql, token: string, forUpdate = false) =>
     sql.one(
-      "select i.*, o.name as organization, exists (select 1 from users u where u.email = i.email) as has_account from invites i join organizations o on o.id = i.org_id where i.token_hash = $1 and i.accepted_at is null and i.expires_at > now()",
+      `select i.*, o.name as organization, exists (select 1 from users u where u.email = i.email) as has_account from invites i join organizations o on o.id = i.org_id where i.token_hash = $1 and i.accepted_at is null and i.expires_at > now()${forUpdate ? " for update of i" : ""}`,
       [sha256(token)],
     );
 
@@ -283,7 +283,7 @@ export function accountRoutes(r: Router, app: App) {
     body: z.object({ name: z.string().trim().max(100).optional(), password: z.string().max(200) }),
     handler: async (c) =>
       db.tx(async (sql) => {
-        const i = await findInvite(sql, c.params.token);
+        const i = await findInvite(sql, c.params.token, true);
         if (!i) throw notFound("The invitation");
         let u = await sql.one("select id, password_hash from users where email = $1", [i.email]);
         if (u) {

@@ -247,12 +247,14 @@ export const RULES: Rule[] = [
     reproduce: (h) => `${sclient(h)} | openssl x509 -noout -text | grep -E "Public-Key|Signature Algorithm"`,
     evaluate: (c) =>
       cert(c, (x) => {
-        const weakKey = x.key === "RSA" && x.keyBits < 2048;
+        const weakKey = (x.key === "RSA" && x.keyBits < 2048) || (x.key === "ECDSA" && x.keyBits < 256);
         const weakSig = /SHA1|MD5/i.test(x.signature) && !x.selfSigned;
         return weakKey || weakSig
           ? fail(
               "medium",
-              weakKey ? `Certificate uses a ${x.keyBits}-bit RSA key` : `Certificate is signed with ${x.signature}`,
+              weakKey
+                ? `Certificate uses a ${x.keyBits}-bit ${x.key} key`
+                : `Certificate is signed with ${x.signature}`,
               [
                 ["Key", `${x.key} ${x.keyBits}-bit`],
                 ["Signature", x.signature],
@@ -358,15 +360,16 @@ export const RULES: Rule[] = [
     references: [{ label: "CWE-1021: Clickjacking", url: "https://cwe.mitre.org/data/definitions/1021.html" }],
     reproduce: (h) => `${curl(h)} | grep -iE "x-frame-options|frame-ancestors"`,
     evaluate: (c) =>
-      page(c, (h) =>
-        ancestors(h) === "restricted" || /deny|sameorigin/i.test(header(h, "x-frame-options"))
+      page(c, (h) => {
+        const fa = ancestors(h);
+        return fa === "restricted" || (fa === "absent" && /deny|sameorigin/i.test(header(h, "x-frame-options")))
           ? pass("Framing is restricted.")
           : fail("low", "Page can be framed by any site", [
               statusLine(h),
               ["X-Frame-Options", header(h, "x-frame-options") || "absent"],
-              ["CSP frame-ancestors", ancestors(h)],
-            ]),
-      ),
+              ["CSP frame-ancestors", fa],
+            ]);
+      }),
   },
   {
     id: "http.nosniff",

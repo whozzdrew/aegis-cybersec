@@ -12,12 +12,20 @@ export interface VulnMatch {
 
 /** Compares dotted numeric versions. Non-numeric suffixes (1.2.3p1) compare after the number. */
 export function compareVersions(a: string, b: string): number {
-  const parts = (v: string) => v.split(/[.-]/).map((p) => [Number.parseInt(p, 10) || 0, p] as const);
+  const parts = (v: string) =>
+    v.split(/[.-]/).map((p) => {
+      const m = /^(\d+)(.*)$/.exec(p);
+      return [m ? Number.parseInt(m[1] as string, 10) : 0, m ? (m[2] ?? "") : p] as const;
+    });
   const [pa, pb] = [parts(a), parts(b)];
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const na = pa[i]?.[0] ?? 0;
-    const nb = pb[i]?.[0] ?? 0;
+    const [na, sa] = pa[i] ?? [0, ""];
+    const [nb, sb] = pb[i] ?? [0, ""];
     if (na !== nb) return na < nb ? -1 : 1;
+    if (sa !== sb) {
+      const cmp = sa.localeCompare(sb, undefined, { numeric: true, sensitivity: "base" });
+      if (cmp !== 0) return cmp < 0 ? -1 : 1;
+    }
   }
   return 0;
 }

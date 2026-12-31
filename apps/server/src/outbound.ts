@@ -41,16 +41,22 @@ for (const [net, bits] of [
   blocked.addSubnet(net, bits, "ipv6");
 
 export function addressAllowed(ip: string, allowCidrs: string): boolean {
-  const family = isIP(ip) === 6 ? "ipv6" : "ipv4";
+  const clean = ip.split("%")[0] ?? "";
+  const ver = isIP(clean);
+  if (ver === 0) return false;
+  const family = ver === 6 ? "ipv6" : "ipv4";
   const allow = new BlockList();
   for (const c of allowCidrs
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)) {
     const [net = "", bits = ""] = c.split("/");
-    allow.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
+    const netVer = isIP(net);
+    const prefix = Number(bits);
+    if (netVer === 0 || !Number.isInteger(prefix)) continue;
+    allow.addSubnet(net, prefix, netVer === 6 ? "ipv6" : "ipv4");
   }
-  return allow.check(ip, family) || !blocked.check(ip, family);
+  return allow.check(clean, family) || !blocked.check(clean, family);
 }
 
 /**
@@ -64,10 +70,12 @@ export function postJson(
   allowCidrs: string,
 ): Promise<void> {
   const u = new URL(url);
+  if (u.protocol !== "https:" && u.protocol !== "http:")
+    return Promise.reject(new Error("Only http and https webhook URLs are supported."));
   const host = u.hostname.replace(/^\[|\]$/g, "");
   const refuse = () =>
     new Error("The webhook address is private or reserved. Add it to AEGIS_WEBHOOK_ALLOW_CIDRS to allow it.");
-  if (isIP(host) && !addressAllowed(host, allowCidrs)) return Promise.reject(refuse());
+  if (isIP(host.split("%")[0] ?? "") && !addressAllowed(host, allowCidrs)) return Promise.reject(refuse());
   const lookup: LookupFunction = (name, opts, cb) =>
     dnsLookup(name, { ...opts, all: true }, (err, found) => {
       if (err) return cb(err, "", 0);

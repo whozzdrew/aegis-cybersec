@@ -27,6 +27,18 @@ const cwe = (n: number, label: string) => ({
   url: `https://cwe.mitre.org/data/definitions/${n}.html`,
 });
 
+/**
+ * A path check that did not complete cleanly (missing result, network error,
+ * budget exhaustion, 429 or 5xx) proves nothing and must never close a finding.
+ * 401/403/404/410 are conclusive negatives (blocking /.env with 403 is a fix).
+ */
+function inconclusivePath(p: PathResult | undefined, path: string): Verdict | null {
+  if (!p) return null;
+  if (p.outcome !== "ok") return unknown(`Could not check ${path} (${p.outcome}).`);
+  if (p.status === 429 || p.status >= 500) return unknown(`${path} answered HTTP ${p.status}, which is inconclusive.`);
+  return null;
+}
+
 /** A path whose mere presence (HTTP 200 plus a confirming signal) is the finding. */
 function exposure(opts: {
   id: string;
@@ -52,6 +64,7 @@ function exposure(opts: {
     evaluate: (c) => {
       const na = noActive(c);
       if (na) return na;
+      let inc: Verdict | null = null;
       for (const [id, path] of opts.paths) {
         const p = find(c, id);
         if (p && p.status === 200 && p.signals[opts.signal])
@@ -59,7 +72,9 @@ function exposure(opts: {
             ["Path", path],
             ["Reachable", `HTTP 200, ${String((p.signals.length as number) ?? "")} bytes`.trim().replace(/,\s*$/, "")],
           ]);
+        inc ??= inconclusivePath(p, path);
       }
+      if (inc) return inc;
       return pass(`None of ${opts.paths.map(([, p]) => p).join(", ")} is reachable.`);
     },
   };
@@ -80,6 +95,7 @@ export function activeRules(): Rule[] {
       evaluate: (c) => {
         const na = noActive(c);
         if (na) return na;
+        let inc: Verdict | null = null;
         for (const [id, path] of [
           ["env", "/.env"],
           ["env-prod", "/.env.production"],
@@ -104,7 +120,9 @@ export function activeRules(): Rule[] {
               ev,
             );
           }
+          inc ??= inconclusivePath(p, path);
         }
+        if (inc) return inc;
         return pass("No .env file is reachable.");
       },
     },
@@ -130,7 +148,7 @@ export function activeRules(): Rule[] {
             ...(remote ? [["Remote host", String(remote)] as [string, string]] : []),
           ]);
         }
-        return pass("No .git directory is served.");
+        return inconclusivePath(p, "/.git/HEAD") ?? pass("No .git directory is served.");
       },
     },
     exposure({
@@ -164,9 +182,9 @@ export function activeRules(): Rule[] {
         const na = noActive(c);
         if (na) return na;
         const p = find(c, "wp-config-bak");
-        return p && p.status === 200 && p.signals.phpSource
-          ? hit("high", "A source-file backup is served as text", [["Path", "/wp-config.php.bak"]])
-          : pass("No source-file backup is reachable.");
+        if (p && p.status === 200 && p.signals.phpSource)
+          return hit("high", "A source-file backup is served as text", [["Path", "/wp-config.php.bak"]]);
+        return inconclusivePath(p, "/wp-config.php.bak") ?? pass("No source-file backup is reachable.");
       },
     },
     exposure({
@@ -241,9 +259,9 @@ export function activeRules(): Rule[] {
         const na = noActive(c);
         if (na) return na;
         const p = find(c, "ds-store");
-        return p && p.status === 200 && p.signals.dsStore
-          ? hit("low", "A .DS_Store file lists directory contents", [["Path", "/.DS_Store"]])
-          : pass("No .DS_Store file is served.");
+        if (p && p.status === 200 && p.signals.dsStore)
+          return hit("low", "A .DS_Store file lists directory contents", [["Path", "/.DS_Store"]]);
+        return inconclusivePath(p, "/.DS_Store") ?? pass("No .DS_Store file is served.");
       },
     },
     {
@@ -257,17 +275,22 @@ export function activeRules(): Rule[] {
       references: [owasp("attacks/Subdomain_takeover", "Subdomain takeover")],
       reproduce: (h) => `dig +short ${h} CNAME`,
       evaluate: (c) => {
-        const { dns, https } = c.result;
+        const { dns, http, https, tls } = c.result;
         if (dns.status === "error") return unknown("The resolver did not answer.");
         if (dns.cnameChain.length === 0) return pass("There is no CNAME.");
-        const t = matchTakeover(dns.cnameChain, https.title ?? "", c.result.active?.bodySnippet ?? "");
-        return t
-          ? hit(t.severity, `Subdomain takeover possible via ${t.service}`, [
-              ["CNAME chain", [c.result.hostname, ...dns.cnameChain].join(" → ")],
-              ["Service", t.service],
-              ["Claimable target", t.via],
-            ])
-          : pass("The CNAME target does not look claimable.");
+        const titles = [https.title, http.title].filter(Boolean).join("\n");
+        const t = matchTakeover(dns.cnameChain, titles, c.result.active?.bodySnippet ?? "");
+        if (t)
+          return hit(t.severity, `Subdomain takeover possible via ${t.service}`, [
+            ["CNAME chain", [c.result.hostname, ...dns.cnameChain].join(" → ")],
+            ["Service", t.service],
+            ["Claimable target", t.via],
+          ]);
+        if (dns.status === "nxdomain" || (tls.status === "refused" && http.status === "refused"))
+          return pass("The CNAME target does not serve a claimable page.");
+        if (https.status !== "ok" && http.status !== "ok")
+          return unknown("No HTTP response was received to check for takeover fingerprints.");
+        return pass("The CNAME target does not look claimable.");
       },
     },
     {

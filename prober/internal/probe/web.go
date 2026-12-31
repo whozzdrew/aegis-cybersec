@@ -234,12 +234,16 @@ func (s *Session) get(ctx context.Context, host string, addr netip.Addr, scheme,
 	if scheme == "https" {
 		port = 443
 	}
+	minTLS := uint16(tls.VersionTLS10)
+	if verify {
+		minTLS = tls.VersionTLS12
+	}
 	tr := &http.Transport{
 		Proxy:                  nil,
 		DisableKeepAlives:      true,
 		MaxResponseHeaderBytes: 128 << 10,
 		ForceAttemptHTTP2:      true,
-		TLSClientConfig:        &tls.Config{ServerName: host, InsecureSkipVerify: !verify, RootCAs: s.e.Roots, MinVersion: tls.VersionTLS10},
+		TLSClientConfig:        &tls.Config{ServerName: host, InsecureSkipVerify: !verify, RootCAs: s.e.Roots, MinVersion: minTLS},
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return s.dial(ctx, host, addr, port)
 		},

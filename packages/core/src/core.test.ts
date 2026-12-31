@@ -694,3 +694,83 @@ describe("money-losing secrets", () => {
     expect(ev).toContain("fraudulent charges");
   });
 });
+
+describe("security regression checks", () => {
+  const evalRule = (r: PR, id: string) =>
+    evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find((x) => x.rule.id === id)?.verdict;
+
+  it("compares non-numeric version suffixes after numeric parts", () => {
+    expect(compareVersions("7.7p1", "7.7p2")).toBe(-1);
+    expect(compareVersions("7.7p10", "7.7p2")).toBe(1);
+    expect(compareVersions("7.7", "7.7p1")).toBe(-1);
+    expect(compareVersions("7.7p1", "7.7p1")).toBe(0);
+  });
+
+  it("returns unknown (never pass) when active path probes time out, hit 429/5xx, or exhaust budget", () => {
+    for (const bad of [
+      { id: "env", status: 0, outcome: "timeout" as const, signals: {} },
+      { id: "env", status: 0, outcome: "budget" as const, signals: {} },
+      { id: "env", status: 429, outcome: "ok" as const, signals: {} },
+      { id: "env", status: 503, outcome: "ok" as const, signals: {} },
+    ]) {
+      const r = healthy();
+      r.active = {
+        paths: [bad, { id: "env-prod", status: 404, outcome: "ok", signals: {} }],
+        bodySnippet: "",
+      };
+      expect(evalRule(r, "active.env")?.state).toBe("unknown");
+    }
+    // 403/404 are conclusive negatives and must still pass.
+    const blocked = healthy();
+    blocked.active = {
+      paths: [
+        { id: "env", status: 403, outcome: "ok", signals: {} },
+        { id: "env-prod", status: 404, outcome: "ok", signals: {} },
+      ],
+      bodySnippet: "",
+    };
+    expect(evalRule(blocked, "active.env")?.state).toBe("pass");
+    // A confirmed hit on one path still fails even if another path timed out.
+    const partial = healthy();
+    partial.active = {
+      paths: [
+        { id: "env", status: 0, outcome: "timeout", signals: {} },
+        { id: "env-prod", status: 200, outcome: "ok", signals: { envLooksReal: true, envKeyNames: ["DB_PASS"] } },
+      ],
+      bodySnippet: "",
+    };
+    expect(evalRule(partial, "active.env")?.state).toBe("fail");
+  });
+
+  it("detects HTTP-only subdomain takeovers and returns unknown when neither HTTP nor HTTPS answered", () => {
+    const httpOnly = healthy();
+    httpOnly.dns.cnameChain = ["gone.s3.amazonaws.com"];
+    httpOnly.tls = { status: "refused" };
+    httpOnly.https = { status: "refused", scheme: "https" };
+    httpOnly.http = { status: "ok", scheme: "http", statusCode: 404, title: "NoSuchBucket" };
+    expect(evalRule(httpOnly, "dns.takeover")?.state).toBe("fail");
+
+    const timedOut = healthy();
+    timedOut.dns.cnameChain = ["gone.s3.amazonaws.com"];
+    timedOut.tls = { status: "timeout" };
+    timedOut.https = { status: "timeout", scheme: "https" };
+    timedOut.http = { status: "timeout", scheme: "http" };
+    expect(evalRule(timedOut, "dns.takeover")?.state).toBe("unknown");
+  });
+
+  it("treats permissive CSP frame-ancestors as overriding X-Frame-Options: DENY", () => {
+    const r = healthy();
+    r.https.headers = {
+      ...r.https.headers,
+      "x-frame-options": ["DENY"],
+      "content-security-policy": ["default-src 'self'; frame-ancestors *"],
+    };
+    expect(evalRule(r, "http.framing")?.state).toBe("fail");
+  });
+
+  it("flags ECDSA certificates below 256 bits as weak keys", () => {
+    const r = healthy();
+    r.tls.certificate = { ...r.tls.certificate!, key: "ECDSA", keyBits: 224 };
+    expect(evalRule(r, "tls.weak_key")?.state).toBe("fail");
+  });
+});
