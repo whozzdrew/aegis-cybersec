@@ -114,7 +114,7 @@ function Board({ d }: { d: Data }) {
       )}
 
       <section className="kpis" aria-label="Summary">
-        <Link to={lastScan ? `/scans/${lastScan.id}` : "/scans"} className="kpi">
+        <Link to={lastScan ? `/scans/${lastScan.id}` : "/scans"} className={`kpi kpi-posture ${b ?? ""}`}>
           <span className="kpi-label">Security posture</span>
           <span className="kpi-value">
             {d.posture === null ? "—" : d.posture}
@@ -240,11 +240,7 @@ function Board({ d }: { d: Data }) {
         </Panel>
       </div>
       <Panel title="Certificate expiry">
-        {d.certificates.length ? (
-          <CertificateHorizon certs={d.certificates} />
-        ) : (
-          <p className="note">No certificates observed yet.</p>
-        )}
+        <CertificateHorizon certs={d.certificates} />
       </Panel>
     </div>
   );

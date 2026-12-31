@@ -156,6 +156,7 @@ code {
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr);
   min-height: 100dvh;
+  border-top: 2px solid var(--accent);
 }
 .side {
   position: sticky;
@@ -252,6 +253,7 @@ code {
   color: var(--text);
   background: var(--raised);
   font-weight: 550;
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .side nav a.active svg {
   color: var(--accent-text);
@@ -475,6 +477,8 @@ h2 {
 .panel.flush {
   padding: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .panel-head {
   display: flex;
@@ -488,6 +492,23 @@ h2 {
   padding: 15px 20px 13px;
   margin: 0;
   border-bottom: 1px solid var(--line);
+  flex: none;
+}
+/* Flush panels sit side by side in a grid row of equal height (the
+   taller sibling sets it); center short content in the extra space
+   instead of letting it float at the top with dead air below. */
+.panel.flush > .chart-pad {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.panel.flush > .empty {
+  flex: 1;
+  align-content: center;
+}
+.panel.flush .chart-pad > .empty {
+  flex: 1;
+  align-content: center;
 }
 #changes {
   scroll-margin-top: 72px;
@@ -1900,6 +1921,21 @@ h1 {
 .kpi-track.bad i {
   background: var(--high);
 }
+.kpi.kpi-posture {
+  border-left: 3px solid var(--line);
+}
+.kpi.kpi-posture.good {
+  border-left-color: var(--ok);
+}
+.kpi.kpi-posture.fair {
+  border-left-color: var(--low);
+}
+.kpi.kpi-posture.poor {
+  border-left-color: var(--medium);
+}
+.kpi.kpi-posture.bad {
+  border-left-color: var(--high);
+}
 
 /* Severity bars */
 .sevbars {
@@ -1996,16 +2032,31 @@ h1 {
   padding-left: 9px;
   background: none;
   box-shadow: none;
-  display: inline-block;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   min-width: 38px;
   height: auto;
   border-radius: 0;
   font-size: 16px;
+  line-height: 1.15;
   color: color-mix(in srgb, var(--c) 70%, white);
+}
+.risk::after {
+  content: "risk";
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
 }
 .risk.done {
   border-color: var(--line-2);
   color: var(--text-3);
+}
+.risk.done::after {
+  content: none;
 }
 .tbl th {
   text-transform: none;

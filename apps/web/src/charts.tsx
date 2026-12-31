@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LEVELS, type Severity } from "./api";
-import { cap, date, daysUntil, issuerName, plural } from "./format";
+import { cap, daysUntil, plural } from "./format";
 
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -143,88 +143,47 @@ export interface CertPoint {
   issuer: string | null;
 }
 
+const CERT_BUCKETS: { label: string; tone: string; test: (d: number) => boolean }[] = [
+  { label: "Expired", tone: "critical", test: (d) => d < 0 },
+  { label: "≤ 7 days", tone: "high", test: (d) => d >= 0 && d <= 7 },
+  { label: "8–14 days", tone: "medium", test: (d) => d > 7 && d <= 14 },
+  { label: "15–30 days", tone: "low", test: (d) => d > 14 && d <= 30 },
+  { label: "31–60 days", tone: "info", test: (d) => d > 30 && d <= 60 },
+  { label: "61–90 days", tone: "info", test: (d) => d > 60 && d <= 90 },
+  { label: "90+ days", tone: "info", test: (d) => d > 90 },
+];
+
 /**
- * Every certificate placed on the day it runs out. Expired ones sit left of
- * today. Anything beyond 90 days is counted, not drawn, to keep the near term legible.
+ * Certificates grouped by how soon they expire. Same bar language as
+ * severity findings, so the dashboard reads as one system — and buckets
+ * stay legible however clustered the real expiry dates are.
  */
 export function CertificateHorizon({ certs }: { certs: CertPoint[] }) {
-  const [ref, w] = useWidth();
-  const [at, setAt] = useState<string | null>(null);
-  const [left, right, STEP, MAX] = [64, 24, 13, 8];
-  const x = (d: number) => left + (d / 90) * (w - left - right);
-  const drawn = certs.map((c) => ({ ...c, days: daysUntil(c.expires) })).filter((c) => c.days <= 90);
-  const later = certs.length - drawn.length;
-  const heights = new Map<number, number>();
-  const dots = drawn.map((c) => {
-    const col = c.days < 0 ? -1 : Math.round(x(c.days) / STEP);
-    const level = heights.get(col) ?? 0;
-    heights.set(col, level + 1);
-    return { ...c, px: c.days < 0 ? 22 : col * STEP, level };
-  });
-  const hidden = dots.filter((d) => d.level >= MAX).length;
-  const base = Math.min(MAX, Math.max(2, ...heights.values())) * STEP + 14;
-  const tone = (d: number) => (d <= 7 ? "high" : d <= 14 ? "medium" : d <= 30 ? "low" : "");
-  const sel = dots.find((d) => d.id === at);
+  const days = certs.map((c) => daysUntil(c.expires));
+  const rows = CERT_BUCKETS.map((b) => ({ ...b, n: days.filter(b.test).length }));
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const total = certs.length;
   return (
     <div>
-      <div className="chart" ref={ref} style={{ height: base + 28 }}>
-        {w > 0 && (
-          <>
-            <svg width={w} height={base + 28} aria-hidden="true">
-              <line x1={2} x2={42} y1={base} y2={base} className="axis" />
-              <text x={22} y={base + 20} textAnchor="middle">
-                Expired
-              </text>
-              <line x1={left} x2={w - right} y1={base} y2={base} className="axis" />
-              {[0, 7, 14, 30, 60, 90]
-                .filter((d) => w > 560 || (d !== 7 && d !== 14))
-                .map((d) => (
-                  <g key={d}>
-                    <line x1={x(d)} x2={x(d)} y1={base - 4} y2={base + 4} className="axis" />
-                    <text x={x(d)} y={base + 20} textAnchor="middle">
-                      {d === 0 ? "Today" : `${d} days`}
-                    </text>
-                  </g>
-                ))}
-            </svg>
-            {dots
-              .filter((d) => d.level < MAX)
-              .map((d) => (
-                <Link
-                  key={d.id}
-                  to={`/assets/${d.id}`}
-                  className={`cert ${tone(d.days)}`}
-                  style={{ left: d.px - 12, top: base - 19 - d.level * STEP }}
-                  aria-label={`${d.hostname}, ${d.days < 0 ? "expired" : "expires"} ${date(d.expires)}`}
-                  onPointerEnter={() => setAt(d.id)}
-                  onPointerLeave={() => setAt(null)}
-                  onFocus={() => setAt(d.id)}
-                  onBlur={() => setAt(null)}
-                >
-                  <i />
-                </Link>
-              ))}
-            {sel && (
-              <div className="tip" style={{ left: Math.max(0, Math.min(sel.px + 14, w - 230)), top: 0 }}>
-                <span className="host">{sel.hostname}</span>
-                <br />
-                <span className="dim">
-                  {sel.days < 0 ? `Expired ${plural(-sel.days, "day")} ago` : `Expires in ${plural(sel.days, "day")}`}
-                  {sel.issuer ? `, ${issuerName(sel.issuer)}` : ""}
-                </span>
-              </div>
-            )}
-          </>
-        )}
-      </div>
+      <ul className="sevbars">
+        {rows.map((r) => (
+          <li key={r.label}>
+            <Link to="/assets" aria-label={`${plural(r.n, "certificate")} ${r.label.toLowerCase()}`}>
+              <span className="sb-label">{r.label}</span>
+              <span className="sb-track">
+                <i
+                  className={`sb-fill ${r.tone}`}
+                  style={{ width: `${r.n === 0 ? 0 : Math.max(3, (r.n / max) * 100)}%` }}
+                />
+              </span>
+              <b className="sb-n">{r.n}</b>
+              <span className="sb-pct">{total ? Math.round((r.n / total) * 100) : 0}%</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
       <p className="note">
-        {[
-          drawn.length === 0 && "No certificate expires in the next 90 days.",
-          later > 0 && `${plural(later, "certificate")} valid for more than 90 days.`,
-          hidden > 0 && `${hidden} more not drawn.`,
-        ]
-          .filter(Boolean)
-          .join(" ")}
+        {total ? `${plural(total, "certificate")} tracked across monitored assets.` : "No certificates observed yet."}
       </p>
     </div>
   );
