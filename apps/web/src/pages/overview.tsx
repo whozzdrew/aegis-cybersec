@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { type ChangeRow, type FindingRow, LEVELS, type ScanRow, type Severity, useApi, useOrg } from "../api";
-import { CertificateHorizon, type CertPoint, Trend, type TrendPoint } from "../charts";
+import { BAND_LABEL, band, CertificateHorizon, type CertPoint, SeverityBars, Trend, type TrendPoint } from "../charts";
 import { plural } from "../format";
 import { Empty, Host, Load, Notice, PageHead, Panel, SeverityTag, Time, useTitle } from "../ui";
 import { AddDomain } from "./domains";
@@ -65,8 +65,33 @@ function Start() {
   );
 }
 
+function Kpi({
+  to,
+  label,
+  value,
+  sub,
+  accent,
+}: {
+  to: string;
+  label: string;
+  value: React.ReactNode;
+  sub: React.ReactNode;
+  accent?: boolean;
+}) {
+  return (
+    <Link to={to} className="kpi">
+      <span className="kpi-label">{label}</span>
+      <span className={`kpi-value ${accent ? "accent" : ""}`}>{value}</span>
+      <span className="kpi-sub">{sub}</span>
+    </Link>
+  );
+}
+
 function Board({ d }: { d: Data }) {
   const open = LEVELS.reduce((n, l) => n + (d.severity[l] ?? 0), 0);
+  const delta = d.history.length > 1 && d.posture !== null ? d.posture - (d.history[0]?.posture ?? d.posture) : null;
+  const b = d.posture === null ? null : band(d.posture);
+  const lastScan = d.lastScan;
   return (
     <div className="stack-l">
       {d.domains.map((x) =>
@@ -81,87 +106,86 @@ function Board({ d }: { d: Data }) {
           </Notice>
         ) : null,
       )}
-      {d.lastScan?.status === "failed" && (
+      {lastScan?.status === "failed" && (
         <Notice tone="bad">
-          The last scan of <Host>{d.lastScan.root}</Host> failed, so what follows may be out of date.{" "}
-          <Link to={`/scans/${d.lastScan.id}`}>See why</Link>
+          The last scan of <Host>{lastScan.root}</Host> failed, so what follows may be out of date.{" "}
+          <Link to={`/scans/${lastScan.id}`}>See why</Link>
         </Notice>
       )}
 
-      <nav className="triage-strip" aria-label="Priorities">
-        {(
-          [
-            ["urgent", "Urgent", d.tiers.urgent],
-            ["high", "High", d.tiers.high],
-            ["later", "Later", d.tiers.later],
-          ] as const
-        ).map(([tier, label, count]) => (
-          <Link key={tier} to="/triage" className={`tri ${tier}`} aria-label={`${count} ${label}, open priorities`}>
-            <b>{count}</b>
-            <span>{label}</span>
-          </Link>
-        ))}
-      </nav>
-
-      <section className="posture" aria-label="Posture">
-        <div>
-          <p className="label">Posture</p>
-          {d.posture === null ? (
-            <p className="figure none">Not scored</p>
-          ) : (
-            <p className="figure">
-              {d.posture}
-              <span>/100</span>
-            </p>
-          )}
-          <p className="note">
-            {d.posture === null ? (
-              "The score appears once a scan has reached at least one asset."
-            ) : (
-              <>
-                100 minus the worst unresolved risk on each asset, averaged over {plural(d.scannedAssets, "asset")} by
-                criticality.
-              </>
-            )}
-            {!!d.unassessedAssets && (
-              <>
+      <section className="kpis" aria-label="Summary">
+        <Link to={lastScan ? `/scans/${lastScan.id}` : "/scans"} className="kpi">
+          <span className="kpi-label">Security posture</span>
+          <span className="kpi-value">
+            {d.posture === null ? "—" : d.posture}
+            {d.posture !== null && <small>/100</small>}
+          </span>
+          <span className={`kpi-track ${b ?? ""}`} aria-hidden="true">
+            <i style={{ width: `${d.posture ?? 0}%` }} />
+          </span>
+          <span className="kpi-sub">
+            {d.posture === null ? "Not scored yet" : BAND_LABEL[b ?? "fair"]}
+            {delta != null && delta !== 0 && (
+              <span className={delta > 0 ? "up" : "down"}>
                 {" "}
-                {plural(d.unassessedAssets, "asset")} could not be assessed and{" "}
-                {d.unassessedAssets === 1 ? "is" : "are"} left out.
-              </>
+                {delta > 0 ? "↑" : "↓"} {Math.abs(delta)}
+              </span>
             )}
-          </p>
-        </div>
-        <div className="sevs">
-          <p className="label">{plural(open, "open finding")}</p>
-          <ul>
-            {LEVELS.map((l) => (
-              <li key={l}>
-                <Link to={`/findings?severity=${l}`}>
-                  <SeverityTag level={l} />
-                  <b>{d.severity[l] ?? 0}</b>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <p className="note">
-            Last 7 days: {d.week.opened} opened, {d.week.resolved} resolved.
-            {d.unknownChecks > 0 && <> {plural(d.unknownChecks, "check")} could not be completed.</>}
-          </p>
-        </div>
-        <div className="trend">
-          <p className="label">Posture over 90 days</p>
-          {d.history.length > 1 ? (
-            <Trend points={d.history} />
-          ) : (
-            <p className="note">
-              {d.history.length === 1
-                ? "One day recorded so far. The trend starts with the second."
-                : "Recorded once a day after scans."}
-            </p>
-          )}
-        </div>
+          </span>
+        </Link>
+        <Kpi
+          to="/triage"
+          label="Urgent findings"
+          value={d.tiers.urgent}
+          accent={d.tiers.urgent > 0}
+          sub={d.tiers.urgent ? "An attacker would hit these first" : "Nothing an attacker would hit first"}
+        />
+        <Kpi
+          to="/findings"
+          label="Open findings"
+          value={open}
+          sub={`${d.week.opened} opened · ${d.week.resolved} resolved this week`}
+        />
+        <Kpi
+          to="/assets"
+          label="Monitored assets"
+          value={d.scannedAssets}
+          sub={`across ${plural(d.domains.length, "domain")}`}
+        />
       </section>
+
+      <div className="split wide-left">
+        <Panel title="Posture over 90 days" flush>
+          <div className="chart-pad">
+            {d.history.length > 1 ? (
+              <Trend points={d.history} />
+            ) : (
+              <Empty title={d.history.length === 1 ? "One day recorded" : "No history yet"}>
+                <p>
+                  {d.history.length === 1
+                    ? "The trend starts with the second day of scans."
+                    : "Posture is recorded once a day after scans."}
+                </p>
+              </Empty>
+            )}
+          </div>
+        </Panel>
+        <Panel title="Findings by severity" flush>
+          {open > 0 ? (
+            <div className="chart-pad">
+              <SeverityBars severity={d.severity} />
+            </div>
+          ) : (
+            <Empty title="No open findings">
+              <p>
+                {d.scannedAssets
+                  ? "Everything that ran has passed or been accepted."
+                  : "Findings appear after the first scan."}
+              </p>
+            </Empty>
+          )}
+        </Panel>
+      </div>
 
       <div className="split">
         <Panel title="Fix first" aside={<Link to="/findings">All findings</Link>} flush>
