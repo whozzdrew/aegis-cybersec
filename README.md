@@ -1,5 +1,8 @@
 # Aegis
 
+<img width="1280" height="640" alt="image" src="https://github.com/user-attachments/assets/346ce185-8826-4b11-ad97-90fd235b3950" />
+
+
 **An open-source, self-hosted alternative to UpGuard, Bitsight and Shodan Monitor** — attack surface monitoring built around an isolated Go prober that acts only on a short-lived, Ed25519-signed grant naming one domain you have proven is yours.
 
 Aegis finds the hosts under your domains and checks their DNS, certificates, web configuration, exposed files, open ports and disclosed software versions. Then it tells you what an attacker would reach first, and keeps a receipt of every request it sent.
