@@ -197,10 +197,13 @@ var keep = []string{
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
-func (s *Session) http(ctx context.Context, host string, addr netip.Addr, scheme, path string) HTTPResult {
+// http fetches one path and summarises the response. It also returns the raw
+// (size-capped) body so the caller can reuse it — for example the active
+// inspection's root-body snippet — without issuing a second request.
+func (s *Session) http(ctx context.Context, host string, addr netip.Addr, scheme, path string) (HTTPResult, []byte) {
 	body, resp, err := s.get(ctx, host, addr, scheme, path, 64<<10, false)
 	if err != nil {
-		return HTTPResult{Status: classify(err), Scheme: scheme}
+		return HTTPResult{Status: classify(err), Scheme: scheme}, nil
 	}
 	r := HTTPResult{Status: "ok", Scheme: scheme, StatusCode: resp.StatusCode, Location: clip(resp.Header.Get("Location"), 500), Headers: map[string][]string{}, Cookies: []Cookie{}}
 	for _, k := range keep {
@@ -215,7 +218,7 @@ func (s *Session) http(ctx context.Context, host string, addr netip.Addr, scheme
 	if m := titleRe.FindSubmatch(body); m != nil {
 		r.Title = clip(strings.Join(strings.Fields(html.UnescapeString(string(m[1]))), " "), 200)
 	}
-	return r
+	return r, body
 }
 
 // get issues exactly one GET to a pinned address. It never follows redirects,

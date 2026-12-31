@@ -52,7 +52,7 @@ func TestRedirectsAreRecordedNotFollowed(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := session("127.0.0.0/8", map[int]int{80: port(t, srv.URL)}, nil)
-	r := s.http(context.Background(), "a.example.com", lo, "http", "/")
+	r, _ := s.http(context.Background(), "a.example.com", lo, "http", "/")
 	if r.StatusCode != 302 || r.Location != other.URL || followed.Load() {
 		t.Fatalf("redirect handling: %+v followed=%v", r, followed.Load())
 	}
@@ -69,7 +69,7 @@ func TestPrivateAddressIsNeverDialled(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit.Store(true) }))
 	defer srv.Close()
 	s := session("", map[int]int{80: port(t, srv.URL)}, nil)
-	if r := s.http(context.Background(), "a.example.com", lo, "http", "/"); r.Status == "ok" || hit.Load() {
+	if r, _ := s.http(context.Background(), "a.example.com", lo, "http", "/"); r.Status == "ok" || hit.Load() {
 		t.Fatal("contacted a loopback address without an exception")
 	}
 }

@@ -31,7 +31,11 @@ export async function createApp(config: Config, opts: { supervise: boolean }): P
     config,
     db,
     jobs,
-    prober: new Prober(config.AEGIS_PROBER_URL, loadSigningKey(config.AEGIS_GRANT_PRIVATE_KEY)),
+    prober: new Prober(
+      config.AEGIS_PROBER_URL,
+      loadSigningKey(config.AEGIS_GRANT_PRIVATE_KEY),
+      config.AEGIS_ACTIVE_CHECKS,
+    ),
     close: async () => {
       await jobs.stop({ graceful: true, timeout: 20_000 });
       await db.close();

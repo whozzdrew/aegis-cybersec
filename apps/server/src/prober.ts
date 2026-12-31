@@ -39,11 +39,22 @@ export class ProberError extends Error {
 // from monitored hosts, so it is worth making sure.
 const parse = (text: string) => JSON.parse(text, (_k, v) => (typeof v === "string" ? v.replaceAll("\0", "") : v));
 
+/** Per-host connection budget for the passive probe (DNS resolve is budgeted separately). */
+const PASSIVE_BUDGET = 5;
+/**
+ * Extra per-host GETs the active inspection may make: the compiled-in allowlist
+ * in spec/inspect-paths.json (currently 15), plus a little headroom. The root
+ * body is reused from the passive probe, so no extra "/" fetch is counted here.
+ */
+const INSPECT_BUDGET = 16;
+
 /** Each grant covers one call, so its receipts are exactly that call's traffic. */
 export class Prober {
   constructor(
     private readonly url: string,
     private readonly key: KeyObject,
+    /** When true, scan grants also permit the "inspect" op and carry the extra budget for it. */
+    private readonly activeChecks = true,
   ) {}
 
   private grant(d: DomainRow, scan: string, ops: GrantClaims["ops"], budget: number) {
@@ -97,8 +108,12 @@ export class Prober {
   /** Every grant for real scanning passes through here, so an unverified domain cannot get one. */
   scanGrant(d: DomainRow, scan: string, hosts: number) {
     if (d.status !== "verified" || d.paused) throw new Error(`${d.root} is not authorized for scanning`);
-    // At most 5 connections per host; see docs/what-aegis-sends.md.
-    return this.grant(d, scan, ["resolve", "probe"], hosts * 5);
+    // At most 5 connections per host for the passive probe; see docs/what-aegis-sends.md.
+    // With active checks on, the grant also permits "inspect" and raises the budget to
+    // cover the fixed allowlist of extra GETs the prober makes per host.
+    const ops: GrantClaims["ops"] = this.activeChecks ? ["resolve", "probe", "inspect"] : ["resolve", "probe"];
+    const perHost = PASSIVE_BUDGET + (this.activeChecks ? INSPECT_BUDGET : 0);
+    return this.grant(d, scan, ops, hosts * perHost);
   }
 
   resolve = (grant: string, names: string[], signal: AbortSignal) =>

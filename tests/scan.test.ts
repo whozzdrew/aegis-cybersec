@@ -45,7 +45,9 @@ let domain: string;
 let first: Json;
 
 beforeAll(async () => {
-  s = await startStack();
+  // This suite asserts exact passive-scan traffic and findings, so active checks
+  // are off here. The active layer is covered in active.test.ts.
+  s = await startStack({ AEGIS_ACTIVE_CHECKS: "false" });
 });
 afterAll(() => s?.stop());
 

@@ -73,7 +73,11 @@ let domain: string;
 
 beforeAll(async () => {
   smtp = await smtpSink(SMTP_PORT);
-  s = await startStack({ SMTP_URL: `smtp://127.0.0.1:${SMTP_PORT}`, SMTP_FROM: "Aegis <aegis@example.com>" });
+  s = await startStack({
+    AEGIS_ACTIVE_CHECKS: "false",
+    SMTP_URL: `smtp://127.0.0.1:${SMTP_PORT}`,
+    SMTP_FROM: "Aegis <aegis@example.com>",
+  });
   ({ owner: c, org } = await setup());
   domain = await addVerified(s, c, org);
 });

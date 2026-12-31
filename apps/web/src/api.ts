@@ -107,6 +107,29 @@ export interface FindingRow {
   assetId: string;
   hostname: string;
 }
+export type TriageTier = "urgent" | "high" | "later";
+export const TIERS: TriageTier[] = ["urgent", "high", "later"];
+export interface TriageItem {
+  id: string;
+  ruleId: string;
+  title: string;
+  severity: Severity;
+  hostname: string;
+  assetId: string;
+  risk: number;
+  tier: TriageTier;
+}
+export interface Triage {
+  counts: Record<TriageTier, number>;
+  urgent: TriageItem[];
+  high: TriageItem[];
+  later: TriageItem[];
+}
+export interface ScanSummary {
+  counts: Record<TriageTier, number>;
+  headline: string;
+  lines: string[];
+}
 export interface ChangeRow {
   id: number;
   at: string;

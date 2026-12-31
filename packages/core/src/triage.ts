@@ -7,7 +7,17 @@ export const TIERS: Tier[] = ["urgent", "high", "later"];
 // Exploitable and confirmed by direct observation: an attacker reaches these first.
 const URGENT = new Set(["active.env", "active.git", "active.backup", "active.wp-config", "dns.takeover"]);
 // Serious, but conditional, config-level, or based on a version banner rather than a confirmed exploit.
-const HIGH = new Set(["active.actuator", "active.phpinfo", "active.server-status", "software.known-vuln", "tls.expiry", "tls.hostname", "tls.untrusted", "http.cleartext", "dns.dangling"]);
+const HIGH = new Set([
+  "active.actuator",
+  "active.phpinfo",
+  "active.server-status",
+  "software.known-vuln",
+  "tls.expiry",
+  "tls.hostname",
+  "tls.untrusted",
+  "http.cleartext",
+  "dns.dangling",
+]);
 
 /** Which bucket a finding sits in. Urgency is a property of the rule, not just its severity. */
 export function tierOf(ruleId: string, severity: Severity): Tier {
@@ -48,8 +58,10 @@ export function summarize(items: TierItem[]): Summary {
   const n = items.length;
   let headline: string;
   if (n === 0) headline = "Every check that ran passed. Nothing is open right now.";
-  else if (counts.urgent > 0) headline = `${counts.urgent} ${counts.urgent === 1 ? "issue an attacker would hit first" : "issues an attacker would hit first"}. Fix ${counts.urgent === 1 ? "it" : "these"} today.`;
-  else if (counts.high > 0) headline = `No urgent exposures. ${counts.high} ${counts.high === 1 ? "finding needs" : "findings need"} attention soon.`;
+  else if (counts.urgent > 0)
+    headline = `${counts.urgent} ${counts.urgent === 1 ? "issue an attacker would hit first" : "issues an attacker would hit first"}. Fix ${counts.urgent === 1 ? "it" : "these"} today.`;
+  else if (counts.high > 0)
+    headline = `No urgent exposures. ${counts.high} ${counts.high === 1 ? "finding needs" : "findings need"} attention soon.`;
   else headline = `${counts.later} hardening ${counts.later === 1 ? "item" : "items"}, nothing urgent.`;
 
   const lines: string[] = [];

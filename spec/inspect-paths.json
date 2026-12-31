@@ -2,11 +2,31 @@
   "comment": "The complete, fixed allowlist of extra paths the prober may GET during an authorized scan. The caller cannot add to it: the prober compiles this list in. Every request is a plain GET, no payload, no redirect followed, scope and budget enforced, body size-capped. For each path the prober returns only the bounded, secret-free signals named in `signals` — never raw secret values.",
   "maxBodyBytes": 65536,
   "paths": [
-    { "id": "git-head", "path": "/.git/HEAD", "signals": ["gitRef"], "note": "A git ref here means the repository is served and history is downloadable." },
-    { "id": "git-config", "path": "/.git/config", "signals": ["gitRemoteHost"], "note": "Return the remote host only; strip any user:password@ in the URL." },
-    { "id": "env", "path": "/.env", "signals": ["envLooksReal", "envKeyNames", "envCount"], "note": "Return KEY NAMES only (e.g. AWS_SECRET_ACCESS_KEY), never the value after '='." },
+    {
+      "id": "git-head",
+      "path": "/.git/HEAD",
+      "signals": ["gitRef"],
+      "note": "A git ref here means the repository is served and history is downloadable."
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "signals": ["gitRemoteHost"],
+      "note": "Return the remote host only; strip any user:password@ in the URL."
+    },
+    {
+      "id": "env",
+      "path": "/.env",
+      "signals": ["envLooksReal", "envKeyNames", "envCount"],
+      "note": "Return KEY NAMES only (e.g. AWS_SECRET_ACCESS_KEY), never the value after '='."
+    },
     { "id": "env-prod", "path": "/.env.production", "signals": ["envLooksReal", "envKeyNames", "envCount"] },
-    { "id": "actuator-env", "path": "/actuator/env", "signals": ["actuator"], "note": "Spring Boot env endpoint; return only that it is the actuator JSON, no values." },
+    {
+      "id": "actuator-env",
+      "path": "/actuator/env",
+      "signals": ["actuator"],
+      "note": "Spring Boot env endpoint; return only that it is the actuator JSON, no values."
+    },
     { "id": "server-status", "path": "/server-status", "signals": ["serverStatus"] },
     { "id": "phpinfo", "path": "/phpinfo.php", "signals": ["phpinfo"] },
     { "id": "phpinfo-alt", "path": "/info.php", "signals": ["phpinfo"] },

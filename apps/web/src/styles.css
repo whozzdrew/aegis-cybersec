@@ -1379,6 +1379,156 @@ progress::-moz-progress-bar {
   outline-offset: 2px;
 }
 
+/* Priorities / triage */
+.triage-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.triage-strip .tri {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+.triage-strip .tri:hover {
+  background: var(--hover);
+  border-color: var(--line-2);
+  text-decoration: none;
+}
+.triage-strip .tri b {
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.triage-strip .tri span {
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.triage-strip .tri.urgent b {
+  color: var(--critical);
+}
+.triage-strip .tri.urgent span {
+  color: var(--text);
+  font-weight: 550;
+}
+.triage-strip .tri.high b {
+  color: var(--high);
+}
+.tier-count {
+  display: inline-block;
+  min-width: 24px;
+  margin-left: 9px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  vertical-align: 1px;
+}
+.tier.urgent .tier-count {
+  background: var(--bad-bg);
+  color: var(--critical);
+}
+.tier.high .tier-count {
+  color: var(--high);
+}
+.tier-more {
+  padding: 11px 20px;
+  border-top: 1px solid var(--line);
+}
+
+/* Scan summary */
+.summary {
+  margin-bottom: 20px;
+}
+.summary .headline {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.summary ul {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 14.5px;
+  color: var(--text-2);
+}
+.summary li {
+  position: relative;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.summary li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 9px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+.summary .counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+  color: var(--text-2);
+  text-transform: capitalize;
+}
+.summary .counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.summary .counts i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.summary .counts .urgent i {
+  background: var(--critical);
+}
+.summary .counts .high i {
+  background: var(--high);
+}
+.summary .counts b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .triage-strip {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .triage-strip .tri {
+    justify-content: flex-start;
+    padding: 11px 16px;
+  }
+  .tier-more {
+    padding-inline: 16px;
+  }
+}
+
 /* Dialogs */
 dialog {
   width: min(520px, calc(100vw - 32px));

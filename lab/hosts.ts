@@ -150,6 +150,170 @@ export const zone = (): Zone => {
   return new Map(Object.entries(z).map(([n, r]) => [n, new Map(Object.entries(r))]));
 };
 
+// --- Deliberately vulnerable hosts -----------------------------------------
+// NOT part of the default lab: added only when a test (or operator) arms them via
+// the control API (POST /vuln {on:true}), so the passive suite's expectations are
+// untouched. Each is a genuine server returning a real, prober-detectable response
+// — nothing is faked in Aegis's database. The .env carries realistic KEY=VALUE
+// lines whose VALUES are obvious lab fakes; the prober only ever extracts the KEY
+// NAMES (left of '='), never the value, so no secret value can reach Aegis.
+
+/** A distinctive fake secret VALUE. Tests assert it NEVER appears in stored data. */
+export const LAB_ENV_SECRET = "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLE-LAB-DO-NOT-LEAK";
+/** A second fake value, used the same way. */
+export const LAB_DB_PASSWORD = "sup3rs3cr3t-lab-db-pw-DO-NOT-LEAK";
+
+const ENV_FILE = `APP_ENV=production
+APP_DEBUG=false
+DB_HOST=db.internal.${ROOT}
+DB_PASSWORD=${LAB_DB_PASSWORD}
+AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+AWS_SECRET_ACCESS_KEY=${LAB_ENV_SECRET}
+STRIPE_SECRET_KEY=NOT-A-REAL-KEY-lab-fixture-only-do-not-leak
+JWT_SECRET=lab-jwt-signing-key-fake-value
+`;
+
+const GIT_CONFIG = `[core]
+\trepositoryformatversion = 0
+\tbare = false
+[remote "origin"]
+\turl = https://github.com/aegis-lab/exposed-app.git
+\tfetch = +refs/heads/*:refs/remotes/origin/*
+`;
+
+const ACTUATOR_ENV = JSON.stringify({
+  activeProfiles: ["production"],
+  propertySources: [
+    { name: "systemProperties", properties: {} },
+    { name: "systemEnvironment", properties: {} },
+    { name: "applicationConfig: [classpath:/application.yml]", properties: {} },
+  ],
+});
+
+const PHPINFO =
+  "<!doctype html><html><head><title>phpinfo()</title></head><body><h1>PHP Version 8.1.2</h1><table><tr><td>System</td><td>Linux</td></tr><tr><td>Loaded Configuration File</td><td>/etc/php/8.1/php.ini</td></tr></table><!-- phpinfo() --></body></html>";
+
+const SERVER_STATUS = `<!doctype html><html><head><title>Apache Status</title></head><body><h1>Apache Server Status for ${at(
+  "status",
+)}</h1><dl><dt>Server uptime: 3 days</dt><dt>Total accesses: 12345</dt></dl><table><tr><th>Client</th><th>VHost</th><th>Request</th></tr></table></body></html>`;
+
+// A genuine (minimal) ZIP local-file-header magic, so the prober sees a real archive.
+const BACKUP_ZIP = "PK\x03\x04\x14\x00\x00\x00\x08\x00aegis-lab-backup-archive-bytes-follow-here";
+
+// Exactly what a dangling CNAME to an unclaimed S3 bucket serves.
+const S3_NOSUCHBUCKET = `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><BucketName>aegis-lab-takeover</BucketName></Error>`;
+
+/** The S3-style host a dangling CNAME points at (out of scope; never scanned directly). */
+const TAKEOVER_TARGET = "aegis-lab-takeover.s3.amazonaws.com";
+
+export const vulnSites = (): Map<string, Site> =>
+  new Map<string, Site>([
+    [
+      at("env-leak"),
+      {
+        cert: { names: [at("env-leak")], expiresInDays: 65 },
+        status: 200,
+        title: "Checkout API",
+        headers: { ...HTML, server: "nginx" },
+        files: { "/.env": ENV_FILE },
+      },
+    ],
+    [
+      at("repo"),
+      {
+        cert: { names: [at("repo")], expiresInDays: 65 },
+        status: 200,
+        title: "Marketing Site",
+        headers: { ...HTML, server: "Apache" },
+        files: { "/.git/HEAD": "ref: refs/heads/main\n", "/.git/config": GIT_CONFIG },
+      },
+    ],
+    [
+      at("actuator"),
+      {
+        cert: { names: [at("actuator")], expiresInDays: 65 },
+        status: 200,
+        title: "Orders Service",
+        headers: { ...HTML, server: "nginx" },
+        files: { "/actuator/env": ACTUATOR_ENV },
+      },
+    ],
+    [
+      at("phpinfo"),
+      {
+        cert: { names: [at("phpinfo")], expiresInDays: 65 },
+        status: 200,
+        title: "Legacy Portal",
+        headers: { ...HTML, "x-powered-by": "PHP/8.1.2", server: "Apache" },
+        files: { "/phpinfo.php": PHPINFO },
+      },
+    ],
+    [
+      at("backups"),
+      {
+        cert: { names: [at("backups")], expiresInDays: 65 },
+        status: 200,
+        title: "Internal Tools",
+        headers: { ...HTML, server: "nginx" },
+        files: { "/backup.zip": BACKUP_ZIP },
+      },
+    ],
+    [
+      at("status"),
+      {
+        cert: { names: [at("status")], expiresInDays: 65 },
+        status: 200,
+        title: "Gateway",
+        headers: { ...HTML, server: "Apache/2.4.41 (Ubuntu)" },
+        files: { "/server-status": SERVER_STATUS },
+      },
+    ],
+    // Server banner names a version with a known, actively-exploited (KEV) CVE.
+    [
+      at("outdated"),
+      {
+        cert: { names: [at("outdated")], expiresInDays: 65 },
+        status: 200,
+        title: "File Server",
+        headers: { ...HTML, server: "Apache/2.4.49 (Unix)" },
+      },
+    ],
+    // Dangling CNAME to an unclaimed S3 bucket: serves the provider's NoSuchBucket
+    // page under our hostname, so the subdomain can be taken over.
+    [
+      at("takeover"),
+      {
+        cert: { names: [at("takeover")], expiresInDays: 65 },
+        status: 200,
+        title: "",
+        headers: { "content-type": "application/xml" },
+        files: { "/": S3_NOSUCHBUCKET },
+      },
+    ],
+  ]);
+
+export const vulnZone = (): Zone => {
+  const z: Record<string, Record<string, unknown[]>> = {
+    [at("env-leak")]: { A: [WEB] },
+    [at("repo")]: { A: [WEB] },
+    [at("actuator")]: { A: [WEB] },
+    [at("phpinfo")]: { A: [WEB] },
+    [at("backups")]: { A: [WEB] },
+    [at("status")]: { A: [WEB] },
+    [at("outdated")]: { A: [WEB] },
+    [at("takeover")]: { CNAME: [TAKEOVER_TARGET] },
+    // The CNAME target resolves (so this is a takeover, not a plain dangling CNAME)
+    // but is out of scope, so Aegis never probes it directly.
+    [TAKEOVER_TARGET]: { A: [WEB] },
+  };
+  return new Map(Object.entries(z).map(([n, r]) => [n, new Map(Object.entries(r))]));
+};
+
+/** The vulnerable hosts as they would appear in certificate transparency. */
+export const vulnLoggedNames = () =>
+  ["env-leak", "repo", "actuator", "phpinfo", "backups", "status", "outdated", "takeover"].map(at);
+
 /** crt.sh rows. Includes a retired name and one outside the domain, neither of which may become an asset. */
 export const loggedNames = () => [
   `${ROOT}\n${at("www")}`,

@@ -7,6 +7,10 @@ import {
   RULE_BY_ID,
   RULES,
   SEVERITIES,
+  type Severity,
+  summarize,
+  type Tier,
+  tierOf,
 } from "@aegis/core";
 import { z } from "zod";
 import { audit } from "../audit";
@@ -298,8 +302,16 @@ export function surfaceRoutes(r: Router, app: App) {
     params: byId,
     handler: async (c) => {
       const s = await getScan(c.orgId, c.params.id);
+      // Plain-language summary of the open findings on this scan's domain, grouped
+      // by urgency. Deterministic and offline (core summarize over core tierOf).
+      const open = await db.all<{ ruleId: string; severity: Severity; title: string; hostname: string }>(
+        `select f.rule_id, f.severity, f.title, a.hostname from findings f join assets a on a.id = f.asset_id
+         where a.domain_id = $1 and f.status in ('open','acknowledged') and a.state <> 'excluded'`,
+        [s.domainId],
+      );
       return {
         ...s,
+        summary: summarize(open),
         events: await db.all(
           "select e.kind, f.id, f.title, f.severity, a.hostname from finding_events e join findings f on f.id = e.finding_id join assets a on a.id = f.asset_id where e.scan_id = $1 order by f.risk desc limit 200",
           [s.id],
@@ -520,6 +532,31 @@ export function surfaceRoutes(r: Router, app: App) {
     },
   });
 
+  r.add("GET", "/orgs/:org/triage", {
+    auth: "viewer",
+    tag: "Findings",
+    summary: "Open findings grouped by urgency: urgent, high, later (core tierOf)",
+    params: org,
+    handler: async (c) => {
+      type Row = { id: string; ruleId: string; title: string; severity: Severity; hostname: string; risk: number };
+      const rows = await db.all<Row>(
+        `select f.id, f.rule_id, f.title, f.severity, f.risk, a.hostname
+         from findings f join assets a on a.id = f.asset_id
+         where f.org_id = $1 and f.status in ('open','acknowledged') and a.state <> 'excluded'
+         order by f.risk desc, f.opened_at, a.hostname`,
+        [c.orgId],
+      );
+      const buckets: Record<Tier, (Row & { tier: Tier })[]> = { urgent: [], high: [], later: [] };
+      const counts: Record<Tier, number> = { urgent: 0, high: 0, later: 0 };
+      for (const f of rows) {
+        const tier = tierOf(f.ruleId, f.severity);
+        counts[tier]++;
+        buckets[tier].push({ ...f, tier });
+      }
+      return { counts, urgent: buckets.urgent, high: buckets.high, later: buckets.later };
+    },
+  });
+
   r.add("GET", "/orgs/:org/findings/:id", {
     auth: "viewer",
     tag: "Findings",
@@ -678,10 +715,18 @@ export function surfaceRoutes(r: Router, app: App) {
           id,
         ),
       ]);
+      // Three-bucket board (urgent/high/later) over open findings, via core tierOf.
+      const tierRows = await db.all<{ ruleId: string; severity: Severity }>(
+        "select f.rule_id, f.severity from findings f join assets a on a.id = f.asset_id where f.org_id = $1 and f.status in ('open','acknowledged') and a.state <> 'excluded'",
+        id,
+      );
+      const tiers: Record<Tier, number> = { urgent: 0, high: 0, later: 0 };
+      for (const f of tierRows) tiers[tierOf(f.ruleId, f.severity)]++;
       return {
         posture: p.posture,
         scannedAssets: p.assets,
         unassessedAssets: p.unassessed,
+        tiers,
         severity: Object.fromEntries(severity.map((s) => [s.severity, s.n])),
         history,
         top,

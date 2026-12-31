@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { isActive, type Page, type ScanRow, type Severity, useApi, useOrg, useSend } from "../api";
+import {
+  isActive,
+  type Page,
+  type ScanRow,
+  type ScanSummary,
+  type Severity,
+  TIERS,
+  useApi,
+  useOrg,
+  useSend,
+} from "../api";
 import { cap, dateTime, duration, plural } from "../format";
 import {
   Button,
@@ -100,6 +110,7 @@ export function Scans() {
 }
 
 interface Detail extends ScanRow {
+  summary?: ScanSummary;
   events: { kind: string; id: string; title: string; severity: Severity; hostname: string }[];
   changes: { id: number; title: string; significance: string; assetId: string; hostname: string }[];
 }
@@ -170,6 +181,7 @@ export function ScanPage() {
                 {w}
               </Notice>
             ))}
+            {!live && s.summary && <Summary summary={s.summary} />}
             <dl className="stats">
               {(
                 [
@@ -253,6 +265,31 @@ export function ScanPage() {
         );
       }}
     </Load>
+  );
+}
+
+/** CodeRabbit-style read of a finished scan: one headline, a few lines, and the triage split. */
+function Summary({ summary }: { summary: ScanSummary }) {
+  return (
+    <Panel className="summary">
+      <p className="headline">{summary.headline}</p>
+      {summary.lines.length > 0 && (
+        <ul>
+          {summary.lines.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: summary lines are a fixed, order-stable list
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <div className="counts">
+        {TIERS.map((t) => (
+          <span key={t} className={t}>
+            <i aria-hidden="true" />
+            <b>{n(summary.counts[t])}</b> {t}
+          </span>
+        ))}
+      </div>
+    </Panel>
   );
 }
 

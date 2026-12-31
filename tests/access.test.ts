@@ -53,7 +53,7 @@ const body = (method: string, path: string) =>
   method === "GET" ? undefined : (BODIES[`${method} ${kindOf(path)}`]?.() ?? (method === "PATCH" ? {} : undefined));
 
 beforeAll(async () => {
-  s = await startStack();
+  s = await startStack({ AEGIS_ACTIVE_CHECKS: "false" });
   ({ owner: (people.owner as Client), org } = (await setup()) as { owner: Client; org: string });
   const owner = people.owner as Client;
   for (const r of ["viewer", "analyst", "admin"]) people[r] = await invite(owner, org, `${r}@example.com`, r);

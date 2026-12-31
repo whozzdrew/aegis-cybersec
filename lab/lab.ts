@@ -5,7 +5,7 @@ import { createSecureContext, type SecureContext } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { Authority, type CertSpec } from "./certs";
 import { type DnsLog, type DnsMode, startDns } from "./dns";
-import { loggedNames, ROOT, type Site, sites, zone } from "./hosts";
+import { loggedNames, ROOT, type Site, sites, vulnLoggedNames, vulnSites, vulnZone, zone } from "./hosts";
 
 export { ROOT };
 export const STATE_DIR = fileURLToPath(new URL(".state", import.meta.url));
@@ -195,6 +195,28 @@ export async function startLab(options: Partial<LabOptions> = {}) {
       web.set(host, next);
       if (p.cert) secure(host, next, true);
     },
+    /** Add (or remove) the deliberately-vulnerable hosts. Default lab state is unchanged until armed. */
+    armVuln(on: boolean) {
+      if (on) {
+        for (const [n, r] of vulnZone()) records.set(n, r);
+        for (const [h, s] of vulnSites()) web.set(h, s);
+        ct = [...new Set([...ct, ...vulnLoggedNames()])];
+      } else {
+        for (const n of vulnZone().keys()) records.delete(n);
+        for (const h of vulnSites().keys()) web.delete(h);
+        ct = ct.filter((n) => !vulnLoggedNames().includes(n));
+      }
+      issueAll();
+    },
+    /** Set or remove a single served file on a host, e.g. to fix an exposure and rescan. */
+    setFile(host: string, path: string, content: string | null) {
+      const s = web.get(host);
+      if (!s) throw new Error(`${host} is not a lab web host`);
+      const files = { ...(s.files ?? {}) };
+      if (content === null) delete files[path];
+      else files[path] = content;
+      web.set(host, { ...s, files });
+    },
     setOutage(p: { dns?: DnsMode; web?: WebMode }) {
       dnsMode = p.dns ?? dnsMode;
       webMode = p.web ?? webMode;
@@ -257,6 +279,12 @@ export async function startLab(options: Partial<LabOptions> = {}) {
         case "POST /site":
           lab.setSite(body.host, body);
           break;
+        case "POST /vuln":
+          lab.armVuln(body.on !== false);
+          break;
+        case "POST /expose":
+          lab.setFile(body.host, body.path, body.content ?? null);
+          break;
         case "POST /outage":
           lab.setOutage(body);
           break;
@@ -306,6 +334,12 @@ const HELP = {
     cert: { expiresInDays: 90 },
   },
   "POST /outage": { dns: "ok | servfail | drop", web: "ok | reset | hang | 503" },
+  "POST /vuln": { on: "true to add the deliberately-vulnerable hosts, false to remove them" },
+  "POST /expose": {
+    host: `env-leak.${ROOT}`,
+    path: "/.env",
+    content: "file body, or null to remove (fix the exposure)",
+  },
   "POST /reset": "back to the initial state",
 };
 

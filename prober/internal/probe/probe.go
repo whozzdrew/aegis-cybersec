@@ -160,7 +160,10 @@ type Result struct {
 	HTTP        HTTPResult   `json:"http"`
 	HTTPS       HTTPResult   `json:"https"`
 	SecurityTxt *SecurityTxt `json:"securityTxt"`
-	Receipts    []Receipt    `json:"receipts"`
+	// Active is present only when the grant permitted OpInspect and the host was
+	// reachable; nil otherwise, which the TypeScript side reads as "not run".
+	Active   *ActiveResult `json:"active,omitempty"`
+	Receipts []Receipt     `json:"receipts"`
 }
 
 // Resolve performs the DNS part for one name.
@@ -264,15 +267,26 @@ func (s *Session) Probe(ctx context.Context, host string) (*Result, error) {
 		out.HTTPS = HTTPResult{Status: "skipped", Reason: why, Scheme: "https"}
 	} else {
 		addr := preferred(out.DNS.Addresses)
-		out.HTTP = s.http(ctx, host, addr, "http", "/")
+		var httpBody, httpsBody []byte
+		out.HTTP, httpBody = s.http(ctx, host, addr, "http", "/")
 		out.TLS = s.tls(ctx, host, addr)
 		if out.TLS.Status == "ok" {
-			out.HTTPS = s.http(ctx, host, addr, "https", "/")
+			out.HTTPS, httpsBody = s.http(ctx, host, addr, "https", "/")
 			if out.HTTPS.Status == "ok" && host == s.g.Root {
 				out.SecurityTxt = s.securityTxt(ctx, host, addr)
 			}
 		} else {
 			out.HTTPS = HTTPResult{Status: out.TLS.Status, Reason: "tls_" + out.TLS.Status, Scheme: "https"}
+		}
+		// Active inspection runs only when granted, and only over a scheme the
+		// host actually served: HTTPS by preference, HTTP when 443 is not usable.
+		if s.g.Permits(grant.OpInspect) {
+			switch {
+			case out.HTTPS.Status == "ok":
+				out.Active = s.activeInspect(ctx, host, addr, "https", httpsBody)
+			case out.HTTP.Status == "ok":
+				out.Active = s.activeInspect(ctx, host, addr, "http", httpBody)
+			}
 		}
 	}
 	out.Receipts = s.Receipts()

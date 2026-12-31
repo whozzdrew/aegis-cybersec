@@ -16,8 +16,8 @@ import {
   normalizeHostname,
   type ProbeResult,
   posture,
-  RULES,
   RULE_BY_ID,
+  RULES,
   scoreFinding,
   signGrant,
   verifyChain,
@@ -282,7 +282,17 @@ describe("rules", () => {
   });
   it("every rule has a unique id, and the active detectors are present", () => {
     expect(new Set(RULES.map((r) => r.id)).size).toBe(RULES.length);
-    for (const id of ["active.env", "active.git", "active.backup", "active.actuator", "active.phpinfo", "active.ds-store", "dns.takeover", "software.known-vuln"]) expect(RULE_BY_ID.has(id), id).toBe(true);
+    for (const id of [
+      "active.env",
+      "active.git",
+      "active.backup",
+      "active.actuator",
+      "active.phpinfo",
+      "active.ds-store",
+      "dns.takeover",
+      "software.known-vuln",
+    ])
+      expect(RULE_BY_ID.has(id), id).toBe(true);
   });
 
   it("says unknown, never pass, when nothing could be observed", () => {
@@ -522,7 +532,16 @@ describe("audit chain", () => {
   });
 });
 
-import { type ActiveResult, type ProbeResult as PR, compareVersions, fingerprint, matchKnownVulns, matchTakeover, summarize, tierOf } from "./index";
+import {
+  type ActiveResult,
+  compareVersions,
+  fingerprint,
+  matchKnownVulns,
+  matchTakeover,
+  type ProbeResult as PR,
+  summarize,
+  tierOf,
+} from "./index";
 
 describe("version fingerprinting and known-vuln matching", () => {
   it("orders versions numerically", () => {
@@ -545,7 +564,9 @@ describe("version fingerprinting and known-vuln matching", () => {
 
 describe("subdomain takeover", () => {
   it("matches only when the CNAME and the unclaimed fingerprint both line up", () => {
-    expect(matchTakeover(["myapp.s3.amazonaws.com"], "", "<Error><Code>NoSuchBucket</Code>")).toMatchObject({ service: "AWS S3" });
+    expect(matchTakeover(["myapp.s3.amazonaws.com"], "", "<Error><Code>NoSuchBucket</Code>")).toMatchObject({
+      service: "AWS S3",
+    });
     expect(matchTakeover(["myapp.s3.amazonaws.com"], "My Site", "welcome")).toBeNull(); // claimed: no fingerprint
     expect(matchTakeover(["example.com"], "", "NoSuchBucket")).toBeNull(); // fingerprint without the provider CNAME
   });
@@ -578,11 +599,23 @@ describe("active detectors", () => {
     patch(r);
     return r;
   };
-  const fired = (r: PR) => evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).filter((x) => x.verdict.state === "fail").map((x) => x.rule.id);
+  const fired = (r: PR) =>
+    evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW })
+      .filter((x) => x.verdict.state === "fail")
+      .map((x) => x.rule.id);
 
   it("finds an exposed .env and never carries the secret values", () => {
-    const r = withActive([{ id: "env", status: 200, outcome: "ok", signals: { envLooksReal: true, envKeyNames: ["AWS_SECRET_ACCESS_KEY", "DB_PASSWORD"], envCount: 9 } }]);
-    const res = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find((x) => x.rule.id === "active.env");
+    const r = withActive([
+      {
+        id: "env",
+        status: 200,
+        outcome: "ok",
+        signals: { envLooksReal: true, envKeyNames: ["AWS_SECRET_ACCESS_KEY", "DB_PASSWORD"], envCount: 9 },
+      },
+    ]);
+    const res = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find(
+      (x) => x.rule.id === "active.env",
+    );
     expect(res?.verdict.state).toBe("fail");
     const ev = res?.verdict.state === "fail" ? JSON.stringify(res.verdict.draft.evidence) : "";
     expect(ev).toContain("AWS_SECRET_ACCESS_KEY");
@@ -600,17 +633,64 @@ describe("active detectors", () => {
   it("stays unknown, never resolving, when the scan skipped active checks", () => {
     const r = healthy();
     r.active = null;
-    const v = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).filter((x) => x.rule.id.startsWith("active."));
+    const v = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).filter((x) =>
+      x.rule.id.startsWith("active."),
+    );
     expect(v.length).toBeGreaterThan(0);
     expect(v.every((x) => x.verdict.state === "unknown")).toBe(true);
   });
   it("flags a known-exploited version from the server banner", () => {
-    const r = withActive([], "", (x) => { x.https.headers = { ...x.https.headers, server: ["Apache/2.4.49"] }; });
-    const res = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find((x) => x.rule.id === "software.known-vuln");
+    const r = withActive([], "", (x) => {
+      x.https.headers = { ...x.https.headers, server: ["Apache/2.4.49"] };
+    });
+    const res = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find(
+      (x) => x.rule.id === "software.known-vuln",
+    );
     expect(res?.verdict.state).toBe("fail");
   });
   it("confirms a takeover from a dangling CNAME and the provider fingerprint", () => {
-    const r = withActive([], "<Code>NoSuchBucket</Code>", (x) => { x.dns.cnameChain = ["gone.s3.amazonaws.com"]; });
+    const r = withActive([], "<Code>NoSuchBucket</Code>", (x) => {
+      x.dns.cnameChain = ["gone.s3.amazonaws.com"];
+    });
     expect(fired(r)).toContain("dns.takeover");
+  });
+});
+
+import { classifySecrets } from "./index";
+
+describe("money-losing secrets", () => {
+  it("flags financially dangerous key names and ignores the rest", () => {
+    const m = classifySecrets([
+      "AWS_SECRET_ACCESS_KEY",
+      "STRIPE_SECRET_KEY",
+      "OPENAI_API_KEY",
+      "TWILIO_AUTH_TOKEN",
+      "CONEKTA_PRIVATE_KEY",
+      "APP_NAME",
+      "LOG_LEVEL",
+    ]);
+    expect(m.map((x) => x.category)).toEqual(["payment", "payment", "cloud", "metered-api", "messaging"]);
+    expect(classifySecrets(["APP_NAME", "DEBUG"])).toEqual([]);
+  });
+  it("the .env finding calls out the money risk in its evidence", () => {
+    const r = healthy();
+    r.active = {
+      paths: [
+        {
+          id: "env",
+          status: 200,
+          outcome: "ok",
+          signals: { envLooksReal: true, envKeyNames: ["STRIPE_SECRET_KEY", "APP_NAME"], envCount: 2 },
+        },
+      ],
+      bodySnippet: "",
+    };
+    const v = evaluateAll({ result: r, isRoot: true, subdomains: true, now: NOW }).find(
+      (x) => x.rule.id === "active.env",
+    );
+    const ev = v?.verdict.state === "fail" ? JSON.stringify(v.verdict.draft.evidence) : "";
+    expect(v?.verdict.state === "fail" && v.verdict.draft.title).toContain("money-losing");
+    expect(ev).toContain("Costs you money immediately");
+    expect(ev).toContain("fraudulent charges");
   });
 });

@@ -9,6 +9,7 @@ interface Data {
   posture: number | null;
   scannedAssets: number;
   unassessedAssets?: number;
+  tiers: { urgent: number; high: number; later: number };
   severity: Partial<Record<Severity, number>>;
   history: TrendPoint[];
   top: FindingRow[];
@@ -86,6 +87,21 @@ function Board({ d }: { d: Data }) {
           <Link to={`/scans/${d.lastScan.id}`}>See why</Link>
         </Notice>
       )}
+
+      <nav className="triage-strip" aria-label="Priorities">
+        {(
+          [
+            ["urgent", "Urgent", d.tiers.urgent],
+            ["high", "High", d.tiers.high],
+            ["later", "Later", d.tiers.later],
+          ] as const
+        ).map(([tier, label, count]) => (
+          <Link key={tier} to="/triage" className={`tri ${tier}`} aria-label={`${count} ${label}, open priorities`}>
+            <b>{count}</b>
+            <span>{label}</span>
+          </Link>
+        ))}
+      </nav>
 
       <section className="posture" aria-label="Posture">
         <div>

@@ -124,7 +124,7 @@ func TestHostileTextIsMadeStorable(t *testing.T) {
 		}
 	}()
 	s := session("127.0.0.0/8", map[int]int{80: l.Addr().(*net.TCPAddr).Port}, nil)
-	r := s.http(context.Background(), "a.example.com", lo, "http", "/")
+	r, _ := s.http(context.Background(), "a.example.com", lo, "http", "/")
 	got := r.Title + s.Receipts()[0].Outcome
 	if r.Status != "ok" || strings.ContainsAny(got, "\x00\x01") {
 		t.Fatalf("%+v %q", r, got)

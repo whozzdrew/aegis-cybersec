@@ -58,6 +58,9 @@ const Env = z.object({
   // Certificate transparency lookups send the root domain to this third party.
   AEGIS_CT_ENABLED: bool("true"),
   AEGIS_CT_URL: z.url().default("https://crt.sh"),
+  // Active, non-destructive exposure/CVE/takeover checks (the prober GETs a fixed,
+  // compiled-in allowlist). On by default; set false to run passive scans only.
+  AEGIS_ACTIVE_CHECKS: bool("true"),
   AEGIS_MAX_HOSTS_PER_SCAN: z.coerce.number().int().min(1).max(5000).default(500),
   AEGIS_PROOF_GRACE_HOURS: z.coerce.number().min(0).max(168).default(72),
   AEGIS_RECEIPT_RETENTION_DAYS: z.coerce.number().int().min(1).default(90),

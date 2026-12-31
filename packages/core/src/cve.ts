@@ -33,7 +33,14 @@ const inRange = (v: string, r: { ge?: string; lt?: string }) =>
 export function fingerprint(banner: string): { product: string; version: string }[] {
   const out: { product: string; version: string }[] = [];
   // "Apache/2.4.49 (Unix)", "nginx/1.18.0", "Microsoft-IIS/10.0", "PHP/7.4.3"
-  const map: Record<string, string> = { apache: "Apache", nginx: "nginx", "microsoft-iis": "Microsoft-IIS", php: "PHP", openssh: "OpenSSH", "jetty": "Jetty" };
+  const map: Record<string, string> = {
+    apache: "Apache",
+    nginx: "nginx",
+    "microsoft-iis": "Microsoft-IIS",
+    php: "PHP",
+    openssh: "OpenSSH",
+    jetty: "Jetty",
+  };
   for (const m of banner.matchAll(/([A-Za-z][A-Za-z-]+)\/(\d+(?:\.\d+)+)/g)) {
     const name = m[1];
     const version = m[2];
@@ -44,7 +51,13 @@ export function fingerprint(banner: string): { product: string; version: string 
 }
 
 const SIGNATURES = known.signatures as {
-  id: string; product: string; range: { ge?: string; lt?: string }; severity: VulnMatch["severity"]; kev: boolean; title: string; note?: string;
+  id: string;
+  product: string;
+  range: { ge?: string; lt?: string };
+  severity: VulnMatch["severity"];
+  kev: boolean;
+  title: string;
+  note?: string;
 }[];
 
 /** Matches banners against the known-vulnerability set. Everything here is "based on the version banner", never confirmed. */

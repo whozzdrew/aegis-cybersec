@@ -6,7 +6,12 @@ export interface Takeover {
   via: string;
 }
 
-const SERVICES = takeovers.services as { service: string; cnameSuffixes: string[]; fingerprints: string[]; severity: Takeover["severity"] }[];
+const SERVICES = takeovers.services as {
+  service: string;
+  cnameSuffixes: string[];
+  fingerprints: string[];
+  severity: Takeover["severity"];
+}[];
 
 /**
  * Detects a claimable subdomain takeover from read-only evidence: the CNAME

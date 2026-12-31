@@ -24,6 +24,7 @@ const (
 	OpVerify  = "verify"  // fetch the ownership challenge, nothing else
 	OpResolve = "resolve" // DNS lookups
 	OpProbe   = "probe"   // DNS, TLS handshake and HTTP GET
+	OpInspect = "inspect" // after a probe, GET the compiled-in path allowlist
 )
 
 type Grant struct {

@@ -6,6 +6,7 @@ import {
   FileText,
   Globe,
   LayoutGrid,
+  ListChecks,
   LogOut,
   Menu,
   Radar,
@@ -29,6 +30,7 @@ import { Overview } from "./pages/overview";
 import { ReportPage, Reports } from "./pages/reports";
 import { ScanPage, Scans } from "./pages/scans";
 import { SettingsPage } from "./pages/settings";
+import { TriagePage } from "./pages/triage";
 import { SearchDialog } from "./search";
 import { Button, Empty } from "./ui";
 
@@ -40,6 +42,7 @@ export function App() {
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route element={<Shell />}>
         <Route index element={<Overview />} />
+        <Route path="triage" element={<TriagePage />} />
         <Route path="findings" element={<Findings />} />
         <Route path="findings/:id" element={<FindingPage />} />
         <Route path="assets" element={<Assets />} />
@@ -67,6 +70,7 @@ export function App() {
 
 const NAV = [
   ["/", "Overview", LayoutGrid],
+  ["/triage", "Priorities", ListChecks],
   ["/findings", "Findings", ShieldAlert],
   ["/assets", "Assets", Server],
   ["/changes", "Changes", Activity],
