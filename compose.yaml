@@ -34,7 +34,7 @@ x-server-environment: &server-environment
 services:
   postgres:
     <<: *hardening
-    image: postgres:17-bookworm
+    image: postgres:19-bookworm
     # Running as postgres from the start means the entrypoint needs no capabilities.
     user: postgres
     environment:
