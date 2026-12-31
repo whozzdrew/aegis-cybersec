@@ -267,7 +267,7 @@ function build(io: Io, exit: (code: number) => void): Command {
     );
   });
   paged(leaf(scans, "receipts <id>", "List the network requests a scan recorded"))
-    .addOption(new Option("--proto <proto>", "only this protocol").choices(["dns", "tls", "http", "https"]))
+    .addOption(new Option("--proto <proto>", "only this protocol").choices(["dns", "tcp", "tls", "http", "https"]))
     .option("--host <text>", "only hosts containing this text")
     .action(async (id: string, o) => {
       const r = await (await client()).list(

@@ -102,16 +102,33 @@ export function totpCode(secret: string, timeMs = Date.now(), stepSeconds = 30):
   return String(bin % 1_000_000).padStart(6, "0");
 }
 
+/**
+ * Matches a 6-digit TOTP code across +-window time steps (default +-30s) and
+ * returns the matched step counter so callers can reject replayed codes.
+ */
+export function matchTotpStep(
+  secret: string,
+  code: string,
+  timeMs = Date.now(),
+  window = 1,
+  stepSeconds = 30,
+): number | null {
+  const normalized = code.replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(normalized)) return null;
+  const target = Buffer.from(normalized, "utf8");
+  const baseStep = Math.floor(timeMs / 1000 / stepSeconds);
+  let matched: number | null = null;
+  for (let delta = -window; delta <= window; delta++) {
+    const step = baseStep + delta;
+    const candidate = Buffer.from(totpCode(secret, step * stepSeconds * 1000, stepSeconds), "utf8");
+    if (timingSafeEqual(candidate, target)) matched = step;
+  }
+  return matched;
+}
+
 /** Verifies a 6-digit TOTP code allowing +-window time steps (default +-30s). */
 export function verifyTotp(secret: string, code: string, timeMs = Date.now(), window = 1): boolean {
-  const normalized = code.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(normalized)) return false;
-  const target = Buffer.from(normalized, "utf8");
-  for (let delta = -window; delta <= window; delta++) {
-    const candidate = Buffer.from(totpCode(secret, timeMs + delta * 30_000), "utf8");
-    if (timingSafeEqual(candidate, target)) return true;
-  }
-  return false;
+  return matchTotpStep(secret, code, timeMs, window) !== null;
 }
 
 /** Generates single-use recovery codes and their SHA-256 hashes. */

@@ -60,6 +60,9 @@ Compose reads these from `.env`. Only those marked with an asterisk are required
 | `AEGIS_TRUST_PROXY`            | `false`                   | See above                                                                   |
 | `AEGIS_CT_ENABLED`             | `true`                    | Search certificate transparency. Discloses root domains to the server below |
 | `AEGIS_CT_URL`                 | `https://crt.sh`          | A server with the same interface as crt.sh                                  |
+| `AEGIS_ACTIVE_CHECKS`          | `true`                    | `GET` the 20 fixed exposure paths in `spec/inspect-paths.json`              |
+| `AEGIS_PORT_SCAN`              | `true`                    | Probe the 18 non-80/443 TCP ports in `spec/inspect-ports.json`              |
+| `AEGIS_CRAWL_ENABLED`          | `true`                    | Run the bounded same-origin `GET` crawler for passive DAST checks           |
 | `AEGIS_MAX_HOSTS_PER_SCAN`     | `500`                     | 1 to 5000                                                                   |
 | `AEGIS_PROOF_GRACE_HOURS`      | `72`                      | How long a missing ownership proof is tolerated. 0 to 168                   |
 | `AEGIS_RECEIPT_RETENTION_DAYS` | `90`                      | When receipts are deleted                                                   |
@@ -93,7 +96,7 @@ Put single quotes around a value that contains `$`, or Compose will replace part
 
 ## Email
 
-Set `SMTP_URL` and `SMTP_FROM`, run `docker compose up -d`, add an email channel in the web app, and send a test. Special characters in the user name or password have to be percent-encoded. Failed deliveries are retried and are listed with the channels.
+Set `SMTP_URL` and `SMTP_FROM`, run `docker compose up -d`, add an email channel in the web app, and send a test. `SMTP_URL` also enables self-service password reset links on the sign-in page. Special characters in the user name or password have to be percent-encoded. Failed deliveries are retried and are listed with the channels.
 
 ## The resolver
 
@@ -103,10 +106,10 @@ Scans depend on DNS. Ownership checks do too, so choose a resolver you trust tha
 
 If you filter outgoing traffic, allow:
 
-| From   | To                                                                        |
-| ------ | ------------------------------------------------------------------------- |
-| Prober | The resolver on port 53, UDP and TCP. Monitored hosts on ports 80 and 443 |
-| Worker | crt.sh on port 443, if enabled. Your webhooks, Slack and mail server      |
+| From   | To                                                                                                                    |
+| ------ | --------------------------------------------------------------------------------------------------------------------- |
+| Prober | The resolver on port 53, UDP and TCP. Monitored hosts on ports 80 and 443 (plus `spec/inspect-ports.json` if enabled) |
+| Worker | crt.sh on port 443, if enabled. Your webhooks, Slack and mail server                                                  |
 
 The prober ignores proxy settings, because it has to connect to the address it has checked. Give it a fixed public address if you can, so that others can recognize it.
 

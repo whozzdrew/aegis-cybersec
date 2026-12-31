@@ -760,7 +760,7 @@ function Security() {
   const [setupData, setSetupData] = useState<{ secret: string; otpauthUrl: string } | null>(null);
   const [recovery, setRecovery] = useState<string[] | null>(null);
 
-  const sessions = useQuery<{ current: boolean; createdAt: string; expiresAt: string }[]>({
+  const sessions = useQuery<{ id: string; current: boolean; createdAt: string; expiresAt: string }[]>({
     queryKey: ["sessions"],
     queryFn: () => api("/auth/sessions"),
   });
@@ -907,7 +907,10 @@ function Security() {
           <Field label="Current password">
             {(p) => <input {...p} name="currentPassword" type="password" autoComplete="current-password" required />}
           </Field>
-          <Field label="New password" hint="At least 12 characters. Other browser sessions will be signed out.">
+          <Field
+            label="New password"
+            hint="At least 12 characters. Other browser sessions and API tokens you created will be revoked."
+          >
             {(p) => (
               <input {...p} name="newPassword" type="password" autoComplete="new-password" minLength={12} required />
             )}
@@ -937,7 +940,7 @@ function Security() {
             ) : (
               <ul className="list">
                 {list.map((s) => (
-                  <li key={s.createdAt}>
+                  <li key={s.id}>
                     <div className="wrap">
                       <span className="grow">
                         <b>{s.current ? "Current session" : "Browser session"}</b>

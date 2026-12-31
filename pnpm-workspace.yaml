@@ -4,3 +4,5 @@ packages:
 onlyBuiltDependencies:
   - esbuild
   - "@biomejs/biome"
+overrides:
+  glob: ">=15.0.14"

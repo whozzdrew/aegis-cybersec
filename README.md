@@ -20,7 +20,7 @@ It scans only domains whose ownership has been proven, and it keeps a receipt of
 
 Both screenshots show the local lab described below, not a real organization.
 
-Aegis is not a vulnerability scanner. It sends no exploit payloads, does not look for CVEs, does not scan ports beyond 80 and 443, and does not log in to anything. Use it alongside a scanner. [How it compares with other tools](docs/landscape.md).
+Aegis is non-destructive by design: it sends no exploit payloads, performs no authenticated fuzzing or SQLi/XSS injection, and scans a compiled-in allowlist of high-risk service ports rather than all 65,535 ports. Pair it with an intrusive vulnerability scanner for deep authenticated testing. [How it compares with other tools](docs/landscape.md).
 
 ## Quick start with Docker
 
@@ -78,7 +78,7 @@ flowchart LR
   api -- "signed grant: ownership check" --> prober
   worker -- "signed grant: scan" --> prober
   prober -- "DNS queries" --> resolver["Your resolver"]
-  prober -- "ports 80 and 443" --> hosts["Verified hosts"]
+  prober -- "80/443 + 18 service ports" --> hosts["Verified hosts"]
   worker -- "root domain, optional" --> ct["crt.sh"]
   worker --> notify["Webhook, Slack, email"]
 ```
@@ -89,11 +89,11 @@ With the supplied Compose file, the prober cannot reach the database, and the da
 
 This is version 0.1. It works, it is tested, and it has not been audited by a third party. Before you rely on it, know its limits:
 
-- Twenty checks, all of configuration that is visible from outside. A host with no findings is not proven secure.
-- Only ports 80 and 443, and only the root path of each host. An application on another port or path is not seen.
+- 48 deterministic external checks across DNS, TLS, HTTP headers, 20 exposed file/debug paths, 18 TCP service ports, 54 version-based CVE/KEV signatures, and bounded same-origin passive DAST crawling. A host with no findings is not proven secure.
+- Only ports 80, 443 and the 18 compiled-in service ports in `spec/inspect-ports.json` are checked; services on arbitrary high ports are not seen.
 - Discovery is modest: certificate transparency, 73 conventional names, and names the hosts mention themselves. It misses hosts that appear in none of those.
 - Each host is observed at one of its addresses, from one place on the internet.
-- No password reset, single sign-on or second factor. Put it behind something that provides them if you need them.
+- Built-in TOTP two-factor authentication, recovery codes and email password reset are included, but there is no external single sign-on (OIDC/SAML). Put it behind an identity-aware proxy if you require SSO.
 - The API and the worker hold the signing key. Someone who controls either can sign grants for domains you do not own.
 
 ## Documentation

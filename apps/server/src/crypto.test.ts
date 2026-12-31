@@ -4,6 +4,7 @@ import {
   base32Encode,
   generateRecoveryCodes,
   generateTotpSecret,
+  matchTotpStep,
   open,
   seal,
   sha256,
@@ -26,9 +27,10 @@ describe("TOTP & auth crypto helpers", () => {
     expect(totpCode(secret, 59_000)).toBe("287082");
   });
 
-  it("verifies codes within +-1 step window and rejects outside window", () => {
+  it("verifies codes within +-1 step window, rejects outside window, and returns step for replay tracking", () => {
     const secret = generateTotpSecret();
     const now = 1_700_000_000_000;
+    const baseStep = Math.floor(now / 1000 / 30);
     const current = totpCode(secret, now);
     const prev = totpCode(secret, now - 30_000);
     const old = totpCode(secret, now - 120_000);
@@ -36,6 +38,9 @@ describe("TOTP & auth crypto helpers", () => {
     expect(verifyTotp(secret, prev, now)).toBe(true);
     expect(verifyTotp(secret, old, now)).toBe(false);
     expect(verifyTotp(secret, "abcdef", now)).toBe(false);
+    expect(matchTotpStep(secret, current, now)).toBe(baseStep);
+    expect(matchTotpStep(secret, prev, now)).toBe(baseStep - 1);
+    expect(matchTotpStep(secret, old, now)).toBeNull();
   });
 
   it("formats otpauth URI and generates hashed recovery codes", () => {

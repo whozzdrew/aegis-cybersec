@@ -231,7 +231,7 @@ export function Setup() {
 export function InvitePage() {
   const { token } = useParams();
   const { m, submit } = useAuthForm(`/invites/${token}`);
-  const q = useQuery<{ email: string; role: string; organization: string; hasAccount: boolean }>({
+  const q = useQuery<{ email: string; role: string; organization: string; hasAccount: boolean; mfaEnabled?: boolean }>({
     queryKey: ["invite", token],
     queryFn: () => api(`/invites/${token}`),
     retry: false,
@@ -273,6 +273,11 @@ export function InvitePage() {
                 />
               )}
             </Field>
+            {d.mfaEnabled && (
+              <Field label="Authenticator or recovery code">
+                {(p) => <input {...p} name="totpCode" autoComplete="one-time-code" required maxLength={32} />}
+              </Field>
+            )}
             <Failure of={[m]} />
             <Button type="submit" variant="primary" busy={m.isPending}>
               Join organization

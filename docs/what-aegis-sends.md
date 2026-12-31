@@ -4,20 +4,20 @@ This page lists every network request Aegis makes, so that the owner of a system
 
 ## Summary
 
-| Question                | Answer                                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| What is contacted?      | Hosts at or below a domain whose ownership has been proven, minus exclusions                     |
-| On which ports?         | 80 and 443, nothing else                                                                         |
-| How much?               | At most 5 connections to a host in one scan, and usually 4                                       |
-| How fast?               | 2 connections per second for a whole domain by default, evenly spaced. Adjustable from 0.5 to 10 |
-| How often?              | Every 24 hours by default (1 hour to 30 days), plus scans that someone starts                    |
-| What kind of requests?  | DNS lookups, TLS handshakes, and `GET` for at most two fixed paths                               |
-| Can it change anything? | It sends no form data, credentials, cookies or exploit payloads. Only `GET` is used              |
-| How is it recognized?   | `User-Agent` starts with `Aegis/`, and `X-Aegis-Scan` carries the scan's ID                      |
+| Question                | Answer                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| What is contacted?      | Hosts at or below a domain whose ownership has been proven, minus exclusions                                                    |
+| On which ports?         | 80 and 443, plus 18 common service TCP ports (`spec/inspect-ports.json`) when `AEGIS_PORT_SCAN=true`                            |
+| How much?               | Up to 5 passive connections per host, plus bounded budgets for exposure paths (26), port probes (20) and same-origin crawl (20) |
+| How fast?               | 2 connections per second for a whole domain by default, evenly spaced. Adjustable from 0.5 to 10                                |
+| How often?              | Every 24 hours by default (1 hour to 30 days), plus scans that someone starts                                                   |
+| What kind of requests?  | DNS lookups, TLS handshakes, HTTP `GET` requests, and read-only TCP banner checks                                               |
+| Can it change anything? | It sends no form submissions, credentials, cookies or exploit payloads. HTTP uses `GET` only; TCP probes are read-only          |
+| How is it recognized?   | `User-Agent` starts with `Aegis/`, and `X-Aegis-Scan` carries the scan's ID                                                     |
 
-## Requests to each host
+## Passive requests to each host
 
-These happen in order, once per scan. The host is contacted at one address: an IPv4 address if it has one.
+These happen first on every host. The host is contacted at one address: an IPv4 address if it has one.
 
 | #   | Request                                                                  | When                                                                                      | Read limit |
 | --- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ---------- |
@@ -29,13 +29,21 @@ These happen in order, once per scan. The host is contacted at one address: an I
 
 Each request uses a new connection, which is closed afterwards. Connecting and answering may take 10 seconds in total. A failed request is not repeated.
 
-**Redirects are recorded and never followed.** Links, scripts, images and other content of a page are never fetched. Handshake 3 can appear in monitoring as a client trying outdated TLS. It is an ordinary connection attempt, and it finds out whether the server still accepts those versions. The handshakes offer every cipher suite the prober implements, including old ones, for the same reason.
+**Redirects are recorded and never followed.** Handshake 3 can appear in monitoring as a client trying outdated TLS. It is an ordinary connection attempt, and it finds out whether the server still accepts those versions. The handshakes offer every cipher suite the prober implements, including old ones, for the same reason.
 
 A host that resolves only to private, loopback, link-local or otherwise reserved addresses is never connected to. The DNS answer is recorded and nothing else happens.
 
+## Optional grant-gated checks (on by default)
+
+Each module runs only when the signed grant explicitly includes its operation, and each can be turned off in `.env`:
+
+- **Exposure path checks (`AEGIS_ACTIVE_CHECKS=true`, op `inspect`, +26 budget):** If the host answered over HTTPS (or HTTP), the prober first sends two wildcard/soft-404 calibration `GET`s, then `GET`s the 20 compiled-in paths in [`spec/inspect-paths.json`](../spec/inspect-paths.json) (such as `/.env`, `/.git/HEAD`, `/actuator/env`, `/backup.zip`, `/swagger.json`, `/graphql`, `/metrics`, `/debug/pprof/`, `/debug/vars`, and `/docker-compose.yml`). At most 16 KiB is read per path, and secret values are stripped inside the prober before returning (for `.env`, only variable names are kept).
+- **Non-80/443 TCP port & banner checks (`AEGIS_PORT_SCAN=true`, op `ports`, +20 budget):** Connects to the 18 compiled-in ports in [`spec/inspect-ports.json`](../spec/inspect-ports.json) (`21`, `22`, `23`, `25`, `445`, `1433`, `2375`, `3306`, `3389`, `5432`, `5900`, `6379`, `6443`, `8080`, `8443`, `9200`, `11211`, `27017`) with a 2.5-second dial timeout and 750 ms banner deadline. Most ports only read the server's greeting; Redis sends `PING\r\n`, Memcached sends `version\r\n`, port 2375 sends `GET /version HTTP/1.0`, and port 9200 sends `GET / HTTP/1.0`. Every attempt records a `tcp` receipt.
+- **Bounded same-origin crawler (`AEGIS_CRAWL_ENABLED=true`, op `crawl`, +20 budget):** On reachable web hosts, sends one `GET /` with `Origin: https://aegis-cors-check.invalid` to check CORS reflection, checks `/robots.txt`, and `GET`s up to 14 additional same-origin HTML paths and up to 4 same-origin `.js` bundles (64 KiB read limit, no query strings, no redirects, no form submissions). Any client-side credential pattern found in HTML or JS is truncated to an 8-character prefix inside the prober.
+
 ### Headers
 
-Requests 1, 4 and 5 look like this over HTTP/1.1. Over HTTPS, the server may choose HTTP/2.
+HTTP requests look like this over HTTP/1.1. Over HTTPS, the server may choose HTTP/2.
 
 ```http
 GET / HTTP/1.1
@@ -79,23 +87,23 @@ An ownership check runs when someone chooses Verify, and at the start of every s
 
 - **Rate.** Connections to one root domain are evenly spaced, not sent in bursts. Every host below the root shares the same allowance, also when several scans or organizations use the same root. The default is 2 per second. Administrators can choose 0.5 to 10, and the prober enforces its own ceiling (`PROBER_MAX_RPS`, default 10) whatever it is asked for.
 - **Concurrency.** Up to 4 hosts of a domain are examined at the same time, within that rate. A domain has at most one scan at a time in an organization.
-- **Budget.** Each permission the prober receives covers one step and has a fixed number of connections: 5 for one host. The prober refuses anything beyond it.
+- **Budget.** Each permission the prober receives covers one step and has a fixed per-host connection budget: 5 passive, plus 26 (`inspect`), 20 (`ports`) and 20 (`crawl`) when those flags are enabled. The prober refuses anything beyond it.
 - **Size.** A scan covers at most 500 hosts by default (`AEGIS_MAX_HOSTS_PER_SCAN`).
-
-As an example, a domain with 100 hosts that all serve HTTP and HTTPS receives 401 connections. At the default rate that takes a little over 3 minutes.
 
 The rate is enforced by one prober process. An operator who runs several probers multiplies it.
 
 ## What is stored
 
-| Stored                                                                                                                                                                                                                                                                                                                           | Discarded            |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| DNS records and addresses                                                                                                                                                                                                                                                                                                        |                      |
-| TLS version, cipher, and the certificate's names, issuer, dates, key type, signature type and fingerprint                                                                                                                                                                                                                        |                      |
-| HTTP status, `Location` header, page title (200 bytes)                                                                                                                                                                                                                                                                           | The rest of the page |
-| These headers: `Content-Security-Policy` (and `-Report-Only`), `Content-Type`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`, `Referrer-Policy`, `Server`, `Strict-Transport-Security`, `WWW-Authenticate`, `X-AspNet-Version`, `X-Content-Type-Options`, `X-Frame-Options`, `X-Powered-By` | All other headers    |
-| Cookie names and their `Secure`, `HttpOnly` and `SameSite` attributes                                                                                                                                                                                                                                                            | **Cookie values**    |
-| First `Contact` and the `Expires` field of security.txt                                                                                                                                                                                                                                                                          | The rest of the file |
+| Stored                                                                                                                                                                                                                                                                                                                                                                                                             | Discarded                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| DNS records and addresses                                                                                                                                                                                                                                                                                                                                                                                          |                               |
+| TLS version, cipher, and the certificate's names, issuer, dates, key type, signature type and fingerprint                                                                                                                                                                                                                                                                                                          |                               |
+| Open non-80/443 TCP ports, one-line service banners (200 bytes), and unauthenticated-service booleans                                                                                                                                                                                                                                                                                                              |                               |
+| HTTP status, `Location` header, page title (200 bytes)                                                                                                                                                                                                                                                                                                                                                             | The rest of the page          |
+| These headers: `Access-Control-Allow-Credentials`, `Access-Control-Allow-Origin`, `Content-Security-Policy` (and `-Report-Only`), `Content-Type`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`, `Referrer-Policy`, `Server`, `Strict-Transport-Security`, `WWW-Authenticate`, `X-AspNet-Version`, `X-Content-Type-Options`, `X-Frame-Options`, `X-Generator`, `X-Powered-By` | All other headers             |
+| Cookie names and their `Secure`, `HttpOnly` and `SameSite` attributes                                                                                                                                                                                                                                                                                                                                              | **Cookie values**             |
+| Redacted exposure signals (e.g. `.env` key names only, 8-character prefix of leaked client-side tokens), form/CORS/mixed-content metadata                                                                                                                                                                                                                                                                          | **Full secret or file bytes** |
+| First `Contact` and the `Expires` field of security.txt                                                                                                                                                                                                                                                                                                                                                            | The rest of the file          |
 
 Observations are kept until the domain is removed from Aegis. Receipts are deleted after 90 days by default.
 

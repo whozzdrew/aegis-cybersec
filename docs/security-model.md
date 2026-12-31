@@ -29,7 +29,7 @@ The API and the worker describe each piece of work in a grant and sign it with E
 
 **This does not protect against:**
 
-- **A compromised API or worker.** Both hold the signing key. Whoever controls one can sign a grant for any domain. What remains are the prober's own limits: two ports, a fixed set of harmless requests, public addresses only, and its rate ceiling for each root domain. That bounds the damage. It does not prevent the misuse.
+- **A compromised API or worker.** Both hold the signing key. Whoever controls one can sign a grant for any domain. What remains are the prober's own limits: ports 80 and 443 plus the compiled-in allowlist of 18 TCP ports (`spec/inspect-ports.json`), non-destructive read-only requests (fixed exposure paths, read-only service banner probes, and bounded same-origin `GET` crawling without redirects or exploit payloads), public addresses only, and its rate ceiling for each root domain. That bounds the damage. It does not prevent the misuse.
 - **Someone who can write to the database.** The worker decides from the database whether a domain is verified. A forged `verified` row passes that decision, although the ownership check at the start of the scan then looks for a challenge in that domain's DNS. If it is definitely missing, the grace period applies before scanning stops.
 - **A stolen grant**, until it expires and within its scope and budget. Traffic between the worker and the prober is plain HTTP, so keep it on a private network, as the Compose file does.
 - **A modified prober.** It could ignore every rule and also omit receipts.
@@ -77,13 +77,15 @@ Page titles, headers, certificates and DNS records are written by whoever runs t
 
 ## Accounts and secrets
 
-- Passwords are hashed with scrypt. Session and API tokens are stored only as SHA-256 hashes of random values.
-- Sign-in is limited by client address and by account. The limit by account also means that someone can lock a person out for up to 15 minutes by guessing.
+- Passwords are hashed with scrypt. Session, API, invitation and single-use password-reset tokens are stored only as SHA-256 hashes of random values.
+- Sign-in and MFA verification are limited by client address and by account. The limit by account also means that someone can lock a person out for up to 15 minutes by guessing.
+- Optional TOTP two-factor authentication encrypts secrets with AES-256-GCM bound to the user's ID, tracks the last accepted time step to reject replayed codes, and issues SHA-256-hashed single-use recovery codes.
+- Changing or resetting a password revokes other browser sessions and API tokens created by that user. Password reset requires `SMTP_URL` and is throttled per account.
 - Session cookies are `HttpOnly` and `SameSite=Strict`, and `Secure` when `AEGIS_PUBLIC_URL` is HTTPS. Requests that change something must also have the right `Origin`.
-- API tokens cannot create tokens or manage people, and they end with their creator's membership.
+- API tokens cannot create tokens or manage people, and they end with their creator's membership or password change.
 - Webhook addresses and signing secrets are encrypted with AES-256-GCM. The webhook's host name and mail recipients are also stored in readable form for display. The rest of the database is not encrypted by Aegis.
 - **The first visitor to a new installation creates the owner account.** Complete the setup before others can reach it.
-- There is no second factor, single sign-on or password reset.
+- There is no external single sign-on (OIDC or SAML).
 
 ## Audit log
 

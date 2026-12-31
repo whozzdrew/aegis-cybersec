@@ -332,7 +332,7 @@ function Receipts({ id, live }: { id: string; live: boolean }) {
           }}
         >
           <option value="">All protocols</option>
-          {["dns", "tls", "http", "https"].map((p) => (
+          {["dns", "tcp", "tls", "http", "https"].map((p) => (
             <option key={p} value={p}>
               {p.toUpperCase()}
             </option>

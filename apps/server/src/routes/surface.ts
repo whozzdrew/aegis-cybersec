@@ -330,7 +330,7 @@ export function surfaceRoutes(r: Router, app: App) {
     summary: "Every network request the scan made",
     params: byId,
     query: page.extend({
-      proto: z.enum(["dns", "tls", "http", "https"]).optional(),
+      proto: z.enum(["dns", "tcp", "tls", "http", "https"]).optional(),
       q: z.string().max(253).optional(),
     }),
     handler: async (c) => {

@@ -1,21 +1,21 @@
-import nodemailer from "nodemailer";
 import { z } from "zod";
-import { audit } from "../audit";
+import { type Actor, audit } from "../audit";
 import type { App } from "../context";
 import {
   checkPassword,
   generateRecoveryCodes,
   generateTotpSecret,
   hashPassword,
+  matchTotpStep,
   open,
   randomToken,
   seal,
   sha256,
   totpUri,
-  verifyTotp,
 } from "../crypto";
 import type { Sql } from "../db";
 import { type Ctx, HttpError, notFound, ROLES, type Router, SESSION_COOKIE } from "../http";
+import { sendMail } from "../notify";
 
 const email = z
   .email("Enter a valid email address.")
@@ -32,6 +32,16 @@ export function accountRoutes(r: Router, app: App) {
 
   // The per-address limit does not stop guessing from many addresses at one account.
   const attempts = new Map<string, { n: number; until: number }>();
+  function assertNotLocked(who: string) {
+    const now = Date.now();
+    const a = attempts.get(who);
+    if (a && a.until > now && a.n >= 10)
+      throw new HttpError(
+        429,
+        "too_many_attempts",
+        "Too many failed attempts for this account. Try again in 15 minutes.",
+      );
+  }
   async function guarded(who: string, check: () => Promise<boolean>) {
     const now = Date.now();
     if (attempts.size > 10_000) for (const [k, a] of attempts) if (a.until <= now) attempts.delete(k);
@@ -50,6 +60,21 @@ export function accountRoutes(r: Router, app: App) {
     return ok;
   }
   const secure = config.AEGIS_PUBLIC_URL.startsWith("https:");
+
+  async function auditUserOrgs(
+    sql: Sql,
+    userId: string,
+    actor: Actor,
+    action: string,
+    target: string,
+    detail: Record<string, unknown> = {},
+  ) {
+    const memberships = await sql.all<{ orgId: string }>(
+      "select org_id from memberships where user_id = $1 order by org_id",
+      [userId],
+    );
+    for (const m of memberships) await audit(sql, m.orgId, actor, action, target, detail);
+  }
 
   async function signIn(sql: Sql, c: Pick<Ctx<undefined, undefined, undefined>, "reply">, userId: string) {
     const token = randomToken();
@@ -105,17 +130,27 @@ export function accountRoutes(r: Router, app: App) {
   // Checked for unknown emails too, so response time does not reveal who has an account.
   const decoy = hashPassword(randomToken());
 
-  async function verifyMfaOrRecovery(sql: Sql, userId: string, secretEnc: string, hashes: string[], code: string) {
-    const secret = open<string>(config.AEGIS_SECRET_KEY, secretEnc, userId);
-    if (verifyTotp(secret, code)) return true;
-    const normalized = code.trim().toUpperCase();
-    const h = sha256(normalized);
-    if (hashes.includes(h)) {
-      const remaining = hashes.filter((x) => x !== h);
-      await sql.run("update users set totp_recovery_hashes = $2 where id = $1", [userId, remaining]);
+  async function verifyMfaOrRecovery(sql: Sql, userId: string, code: string) {
+    const row = await sql.one<{
+      totpEnabled: boolean;
+      totpSecretEnc: string | null;
+      totpLastStep: string | number | null;
+    }>("select totp_enabled, totp_secret_enc, totp_last_step from users where id = $1 for update", [userId]);
+    if (!row?.totpEnabled || !row.totpSecretEnc) return false;
+    const secret = open<string>(config.AEGIS_SECRET_KEY, row.totpSecretEnc, userId);
+    const step = matchTotpStep(secret, code);
+    if (step !== null) {
+      const last = row.totpLastStep === null || row.totpLastStep === undefined ? null : Number(row.totpLastStep);
+      if (last !== null && step <= last) return false;
+      await sql.run("update users set totp_last_step = $2 where id = $1", [userId, step]);
       return true;
     }
-    return false;
+    const h = sha256(code.trim().toUpperCase());
+    const removed = await sql.run(
+      "update users set totp_recovery_hashes = array_remove(totp_recovery_hashes, $2) where id = $1 and $2 = any(totp_recovery_hashes)",
+      [userId, h],
+    );
+    return removed > 0;
   }
 
   r.add("POST", "/auth/login", {
@@ -129,18 +164,18 @@ export function accountRoutes(r: Router, app: App) {
       totpCode: z.string().trim().max(32).optional(),
     }),
     handler: async (c) => {
-      const u = await db.one(
-        "select id, password_hash, totp_enabled, totp_secret_enc, totp_recovery_hashes from users where email = $1",
-        [c.body.email],
-      );
+      const u = await db.one("select id, password_hash, totp_enabled, totp_secret_enc from users where email = $1", [
+        c.body.email,
+      ]);
       const ok = await guarded(c.body.email, async () =>
         checkPassword(c.body.password, u?.passwordHash ?? (await decoy)),
       );
       if (!u || !ok) throw new HttpError(401, "bad_credentials", "The email or password is incorrect.");
       if (u.totpEnabled && u.totpSecretEnc) {
+        assertNotLocked(`mfa:${u.id}`);
         if (!c.body.totpCode) return { ok: false, mfaRequired: true };
-        const mfaOk = await db.tx((sql) =>
-          verifyMfaOrRecovery(sql, u.id, u.totpSecretEnc, u.totpRecoveryHashes ?? [], c.body.totpCode ?? ""),
+        const mfaOk = await guarded(`mfa:${u.id}`, () =>
+          db.tx((sql) => verifyMfaOrRecovery(sql, u.id, c.body.totpCode ?? "")),
         );
         if (!mfaOk)
           throw new HttpError(401, "invalid_mfa", "The authentication code is invalid or has already been used.");
@@ -180,11 +215,19 @@ export function accountRoutes(r: Router, app: App) {
     auth: "user",
     tag: "Account",
     summary: "Begin TOTP multi-factor authentication setup",
+    limit: strict,
     handler: async (c) => {
       const userId = c.user!.id;
+      const u = await db.one<{ totpEnabled: boolean }>("select totp_enabled from users where id = $1", [userId]);
+      if (u?.totpEnabled)
+        throw new HttpError(
+          409,
+          "mfa_already_enabled",
+          "Two-factor authentication is already enabled. Disable it first to enroll a new authenticator.",
+        );
       const secret = generateTotpSecret();
       const enc = seal(config.AEGIS_SECRET_KEY, secret, userId);
-      await db.run("update users set totp_secret_enc = $2, totp_enabled = false where id = $1", [userId, enc]);
+      await db.run("update users set totp_pending_enc = $2 where id = $1 and not totp_enabled", [userId, enc]);
       return { secret, otpauthUrl: totpUri(secret, c.user!.email) };
     },
   });
@@ -197,15 +240,33 @@ export function accountRoutes(r: Router, app: App) {
     body: z.object({ code: z.string().trim().min(6).max(16) }),
     handler: async (c) => {
       const userId = c.user!.id;
-      const u = await db.one("select totp_secret_enc from users where id = $1", [userId]);
-      if (!u?.totpSecretEnc)
-        throw new HttpError(400, "mfa_not_started", "Start MFA setup first before verifying a code.");
-      const secret = open<string>(config.AEGIS_SECRET_KEY, u.totpSecretEnc, userId);
-      if (!verifyTotp(secret, c.body.code))
+      let recoveryCodes: string[] = [];
+      const ok = await guarded(`mfa:${userId}`, () =>
+        db.tx(async (sql) => {
+          const u = await sql.one<{ totpEnabled: boolean; totpPendingEnc: string | null }>(
+            "select totp_enabled, totp_pending_enc from users where id = $1 for update",
+            [userId],
+          );
+          if (u?.totpEnabled)
+            throw new HttpError(409, "mfa_already_enabled", "Two-factor authentication is already enabled.");
+          if (!u?.totpPendingEnc)
+            throw new HttpError(400, "mfa_not_started", "Start MFA setup first before verifying a code.");
+          const secret = open<string>(config.AEGIS_SECRET_KEY, u.totpPendingEnc, userId);
+          const step = matchTotpStep(secret, c.body.code);
+          if (step === null) return false;
+          const { codes, hashes } = generateRecoveryCodes(8);
+          recoveryCodes = codes;
+          await sql.run(
+            "update users set totp_enabled = true, totp_secret_enc = totp_pending_enc, totp_pending_enc = null, totp_recovery_hashes = $2, totp_last_step = $3 where id = $1",
+            [userId, hashes, step],
+          );
+          await auditUserOrgs(sql, userId, c.actor, "account.mfa_enabled", c.user!.email);
+          return true;
+        }),
+      );
+      if (!ok)
         throw new HttpError(401, "invalid_mfa", "That 6-digit code did not match. Check your authenticator clock.");
-      const { codes, hashes } = generateRecoveryCodes(8);
-      await db.run("update users set totp_enabled = true, totp_recovery_hashes = $2 where id = $1", [userId, hashes]);
-      return { ok: true, recoveryCodes: codes };
+      return { ok: true, recoveryCodes };
     },
   });
 
@@ -217,21 +278,26 @@ export function accountRoutes(r: Router, app: App) {
     body: z.object({ password: z.string().max(200), code: z.string().trim().min(6).max(32) }),
     handler: async (c) => {
       const userId = c.user!.id;
-      const u = await db.one(
-        "select password_hash, totp_enabled, totp_secret_enc, totp_recovery_hashes from users where id = $1",
+      const u = await db.one<{ passwordHash: string; totpEnabled: boolean }>(
+        "select password_hash, totp_enabled from users where id = $1",
         [userId],
       );
-      if (!u || !(await checkPassword(c.body.password, u.passwordHash)))
+      if (!u || !(await guarded(`pw:${userId}`, () => checkPassword(c.body.password, u.passwordHash))))
         throw new HttpError(401, "bad_credentials", "The password is incorrect.");
-      if (!u.totpEnabled || !u.totpSecretEnc) return { ok: true };
-      const mfaOk = await db.tx((sql) =>
-        verifyMfaOrRecovery(sql, userId, u.totpSecretEnc, u.totpRecoveryHashes ?? [], c.body.code),
+      if (!u.totpEnabled) return { ok: true };
+      const mfaOk = await guarded(`mfa:${userId}`, () =>
+        db.tx(async (sql) => {
+          if (!(await verifyMfaOrRecovery(sql, userId, c.body.code))) return false;
+          await sql.run(
+            "update users set totp_enabled = false, totp_secret_enc = null, totp_pending_enc = null, totp_recovery_hashes = '{}', totp_last_step = null where id = $1",
+            [userId],
+          );
+          await auditUserOrgs(sql, userId, c.actor, "account.mfa_disabled", c.user!.email);
+          return true;
+        }),
       );
-      if (!mfaOk) throw new HttpError(401, "invalid_mfa", "The authentication code is invalid.");
-      await db.run(
-        "update users set totp_enabled = false, totp_secret_enc = null, totp_recovery_hashes = '{}' where id = $1",
-        [userId],
-      );
+      if (!mfaOk)
+        throw new HttpError(401, "invalid_mfa", "The authentication code is invalid or has already been used.");
       return { ok: true };
     },
   });
@@ -239,19 +305,28 @@ export function accountRoutes(r: Router, app: App) {
   r.add("POST", "/auth/password", {
     auth: "user",
     tag: "Account",
-    summary: "Change your password and sign out other sessions",
+    summary: "Change your password and revoke other sessions and personal API tokens",
     limit: strict,
     body: z.object({ currentPassword: z.string().max(200), newPassword: password }),
     handler: async (c) => {
       const userId = c.user!.id;
       const u = await db.one("select password_hash from users where id = $1", [userId]);
-      if (!u || !(await checkPassword(c.body.currentPassword, u.passwordHash)))
+      if (!u || !(await guarded(`pw:${userId}`, () => checkPassword(c.body.currentPassword, u.passwordHash))))
         throw new HttpError(401, "bad_credentials", "The current password is incorrect.");
       const nextHash = await hashPassword(c.body.newPassword);
       const currentSession = sha256(c.req.cookies[SESSION_COOKIE] ?? "");
       await db.tx(async (sql) => {
         await sql.run("update users set password_hash = $2 where id = $1", [userId, nextHash]);
-        await sql.run("delete from sessions where user_id = $1 and token_hash <> $2", [userId, currentSession]);
+        await sql.run("update password_resets set used_at = now() where user_id = $1 and used_at is null", [userId]);
+        const sessionsRevoked = await sql.run("delete from sessions where user_id = $1 and token_hash <> $2", [
+          userId,
+          currentSession,
+        ]);
+        const tokensRevoked = await sql.run("delete from api_tokens where created_by = $1", [userId]);
+        await auditUserOrgs(sql, userId, c.actor, "account.password_changed", c.user!.email, {
+          ...(sessionsRevoked ? { sessionsRevoked } : {}),
+          ...(tokensRevoked ? { tokensRevoked } : {}),
+        });
       });
       return { ok: true };
     },
@@ -264,25 +339,36 @@ export function accountRoutes(r: Router, app: App) {
     limit: strict,
     body: z.object({ email }),
     handler: async (c) => {
+      // Equalize baseline response work and decouple SMTP network latency so timing does not enumerate users.
+      await checkPassword(c.body.email, await decoy);
       if (!config.SMTP_URL) return { ok: true };
-      const u = await db.one("select id, email, name from users where email = $1", [c.body.email]);
-      if (!u) return { ok: true };
-      const token = randomToken();
-      await db.run(
-        "insert into password_resets (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')",
-        [u.id, sha256(token)],
-      );
-      const link = `${config.AEGIS_PUBLIC_URL}/reset-password/${token}`;
-      try {
-        const transport = nodemailer.createTransport(config.SMTP_URL);
-        await transport.sendMail({
-          from: config.SMTP_FROM,
-          to: u.email,
-          subject: "Aegis password reset",
-          text: `Use this link within 1 hour to reset your Aegis password:\n\n${link}\n\nIf you did not request this, you can ignore this message.`,
-        });
-      } catch (e) {
-        c.req.log.error(e, "failed to send password reset email");
+      const mail = await db.tx(async (sql) => {
+        const u = await sql.one<{ id: string; email: string }>(
+          "select id, email from users where email = $1 for update",
+          [c.body.email],
+        );
+        if (!u) return null;
+        const recent = await sql.one(
+          "select 1 from password_resets where user_id = $1 and created_at > now() - interval '5 minutes' limit 1",
+          [u.id],
+        );
+        if (recent) return null;
+        await sql.run("update password_resets set used_at = now() where user_id = $1 and used_at is null", [u.id]);
+        const token = randomToken();
+        await sql.run(
+          "insert into password_resets (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')",
+          [u.id, sha256(token)],
+        );
+        await auditUserOrgs(sql, u.id, { label: u.email, ip: c.req.ip }, "account.password_reset_requested", u.email);
+        return { to: u.email, link: `${config.AEGIS_PUBLIC_URL}/reset-password/${token}` };
+      });
+      if (mail) {
+        void sendMail(
+          app,
+          [mail.to],
+          "Aegis password reset",
+          `Use this link within 1 hour to reset your Aegis password:\n\n${mail.link}\n\nIf you did not request this, you can ignore this message.`,
+        ).catch((e) => c.req.log.error(e, "failed to send password reset email"));
       }
       return { ok: true };
     },
@@ -297,14 +383,26 @@ export function accountRoutes(r: Router, app: App) {
     handler: async (c) => {
       const hash = await hashPassword(c.body.password);
       await db.tx(async (sql) => {
-        const row = await sql.one(
+        const row = await sql.one<{ id: string; userId: string }>(
           "select id, user_id from password_resets where token_hash = $1 and used_at is null and expires_at > now() for update",
           [sha256(c.body.token)],
         );
         if (!row) throw new HttpError(400, "invalid_token", "This password reset link is invalid or has expired.");
-        await sql.run("update password_resets set used_at = now() where id = $1", [row.id]);
-        await sql.run("update users set password_hash = $2 where id = $1", [row.userId, hash]);
-        await sql.run("delete from sessions where user_id = $1", [row.userId]);
+        await sql.run("update password_resets set used_at = now() where user_id = $1 and used_at is null", [
+          row.userId,
+        ]);
+        const u = await sql.one<{ email: string }>(
+          "update users set password_hash = $2 where id = $1 returning email",
+          [row.userId, hash],
+        );
+        const sessionsRevoked = await sql.run("delete from sessions where user_id = $1", [row.userId]);
+        const tokensRevoked = await sql.run("delete from api_tokens where created_by = $1", [row.userId]);
+        if (u) {
+          await auditUserOrgs(sql, row.userId, { label: u.email, ip: c.req.ip }, "account.password_reset", u.email, {
+            ...(sessionsRevoked ? { sessionsRevoked } : {}),
+            ...(tokensRevoked ? { tokensRevoked } : {}),
+          });
+        }
       });
       return { ok: true };
     },
@@ -321,6 +419,7 @@ export function accountRoutes(r: Router, app: App) {
         [c.user!.id],
       );
       return rows.map((s) => ({
+        id: String(s.tokenHash).slice(0, 12),
         current: s.tokenHash === cur,
         createdAt: s.createdAt,
         expiresAt: s.expiresAt,
@@ -334,8 +433,18 @@ export function accountRoutes(r: Router, app: App) {
     summary: "Revoke all other browser sessions for the current user",
     handler: async (c) => {
       const cur = sha256(c.req.cookies[SESSION_COOKIE] ?? "");
-      const revoked = await db.run("delete from sessions where user_id = $1 and token_hash <> $2", [c.user!.id, cur]);
-      return { revoked };
+      return db.tx(async (sql) => {
+        const revoked = await sql.run("delete from sessions where user_id = $1 and token_hash <> $2", [
+          c.user!.id,
+          cur,
+        ]);
+        if (revoked > 0) {
+          await auditUserOrgs(sql, c.user!.id, c.actor, "account.sessions_revoked", c.user!.email, {
+            sessionsRevoked: revoked,
+          });
+        }
+        return { revoked };
+      });
     },
   });
 
@@ -464,7 +573,7 @@ export function accountRoutes(r: Router, app: App) {
 
   const findInvite = (sql: Sql, token: string, forUpdate = false) =>
     sql.one(
-      `select i.*, o.name as organization, exists (select 1 from users u where u.email = i.email) as has_account from invites i join organizations o on o.id = i.org_id where i.token_hash = $1 and i.accepted_at is null and i.expires_at > now()${forUpdate ? " for update of i" : ""}`,
+      `select i.*, o.name as organization, exists (select 1 from users u where u.email = i.email) as has_account, coalesce((select u.totp_enabled from users u where u.email = i.email), false) as mfa_enabled from invites i join organizations o on o.id = i.org_id where i.token_hash = $1 and i.accepted_at is null and i.expires_at > now()${forUpdate ? " for update of i" : ""}`,
       [sha256(token)],
     );
 
@@ -477,7 +586,13 @@ export function accountRoutes(r: Router, app: App) {
     handler: async (c) => {
       const i = await findInvite(db, c.params.token);
       if (!i) throw notFound("The invitation");
-      return { email: i.email, role: i.role, organization: i.organization, hasAccount: i.hasAccount };
+      return {
+        email: i.email,
+        role: i.role,
+        organization: i.organization,
+        hasAccount: i.hasAccount,
+        mfaEnabled: !!i.mfaEnabled,
+      };
     },
   });
 
@@ -487,16 +602,31 @@ export function accountRoutes(r: Router, app: App) {
     summary: "Accept an invitation",
     params: z.object({ token: z.string().min(20).max(100) }),
     limit: strict,
-    body: z.object({ name: z.string().trim().max(100).optional(), password: z.string().max(200) }),
+    body: z.object({
+      name: z.string().trim().max(100).optional(),
+      password: z.string().max(200),
+      totpCode: z.string().trim().max(32).optional(),
+    }),
     handler: async (c) =>
       db.tx(async (sql) => {
         const i = await findInvite(sql, c.params.token, true);
         if (!i) throw notFound("The invitation");
-        let u = await sql.one("select id, password_hash from users where email = $1", [i.email]);
+        let u = await sql.one("select id, password_hash, totp_enabled from users where email = $1", [i.email]);
         if (u) {
           const stored = u.passwordHash;
           if (!(await guarded(i.email, () => checkPassword(c.body.password, stored))))
             throw new HttpError(401, "bad_credentials", "The password is incorrect.");
+          if (u.totpEnabled) {
+            const existingId = u.id as string;
+            assertNotLocked(`mfa:${existingId}`);
+            if (!c.body.totpCode)
+              throw new HttpError(401, "mfa_required", "Enter your authenticator or recovery code.");
+            const mfaOk = await guarded(`mfa:${existingId}`, () =>
+              verifyMfaOrRecovery(sql, existingId, c.body.totpCode ?? ""),
+            );
+            if (!mfaOk)
+              throw new HttpError(401, "invalid_mfa", "The authentication code is invalid or has already been used.");
+          }
         } else {
           const p = password.safeParse(c.body.password);
           if (!p.success || !c.body.name)
