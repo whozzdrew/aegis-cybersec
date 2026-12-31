@@ -23,7 +23,7 @@ ENTRYPOINT ["/prober"]
 
 # Also the build platform: the output is JavaScript, and none of the runtime
 # dependencies carry native binaries.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS server-build
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS server-build
 RUN corepack enable pnpm
 WORKDIR /src
 # Manifests first, so that dependencies are cached until one of them changes.
@@ -43,7 +43,7 @@ RUN pnpm --filter "./apps/*" build \
 # TypeScript sources directly, so it carries the toolchain the other images
 # deliberately leave out. It serves a made-up domain on its own network and
 # is never part of a real deployment.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS lab
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS lab
 RUN corepack enable pnpm
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -61,7 +61,7 @@ EXPOSE 5354/udp 5354/tcp 18080 18443 18099
 CMD ["pnpm", "exec", "tsx", "lab/main.ts"]
 
 # API and worker share this image. Compose chooses which one runs.
-FROM node:22-bookworm-slim AS server
+FROM node:26-bookworm-slim AS server
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
 WORKDIR /app/apps/server
 COPY --from=server-build /deploy/node_modules node_modules
